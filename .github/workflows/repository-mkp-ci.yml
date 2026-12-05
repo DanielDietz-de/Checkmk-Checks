@@ -10,9 +10,10 @@ on:
 permissions:
   contents: read
 
+# Preserve independent validation, publication evidence and manual attempts.
 concurrency:
-  group: repository-mkp-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: repository-mkp-ci-${{ github.event_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 
 env:
   DIST_DIR: dist/repository-mkps
