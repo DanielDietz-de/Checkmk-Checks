@@ -239,8 +239,10 @@ A partial reference cannot establish unknown owners/types; known negative
 answers are discovery evidence, not independently monitored absent RRsets.
 It remains WARN at Baseline and at best WARN at Coverage. During a refresh
 of a partial reference, previously monitored RRsets must all be conclusively
-rechecked before a replacement is staged. A timeout or disagreement cannot
-silently shrink coverage. A complete approved reference cannot be replaced
+rechecked before a replacement is staged. A timeout, disagreement or retention-limit truncation cannot
+silently shrink coverage. Positive observations of previously monitored RRsets
+(or a directly proven CNAME replacement) must actually survive in the frozen
+candidate; otherwise the refresh is rejected. A complete approved reference cannot be replaced
 by partial discovery. When complete live snapshots become available later,
 records outside a partial reference are unreviewed, not proven additions
 since its creation; they remain visible as differences until an explicitly

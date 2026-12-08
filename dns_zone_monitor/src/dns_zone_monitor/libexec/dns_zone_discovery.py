@@ -224,7 +224,9 @@ def discover_records(zone, servers, config, seed_records=()):
     names = list(dict.fromkeys([n for n in priority if n in names] + sorted(names)))[:MAX_NAMES]
     done = set()
     seed_keys = {(r[0], r[1]) for r in seed_records if r[1] not in VOLATILE_TYPES}
-    conclusive_seed_keys = set()
+    # Store only bounded identities, not duplicate RRset payloads. A successful
+    # query is conclusive only if its positive answer survives final retention.
+    seed_evidence = {}
     records = {}
     failures = conflicts = negatives = 0
     incomplete_pairs = 0
@@ -288,8 +290,11 @@ def discover_records(zone, servers, config, seed_records=()):
                         incomplete_pairs += 1
                     for server, usable in evidence:
                         server_evidence[server]["usable" if usable else "failed"] += 1
-                    if key in seed_keys and all_usable and outcome in ("negative", "positive"):
-                        conclusive_seed_keys.add(key)
+                    if key in seed_keys and all_usable:
+                        if outcome == "negative":
+                            seed_evidence[key] = None
+                        elif outcome == "positive":
+                            seed_evidence[key] = ((actual[0][0], actual[0][1]), core.digest(actual))
                     if outcome == "error":
                         failures += 1
                     elif outcome == "conflict":
@@ -347,9 +352,23 @@ def discover_records(zone, servers, config, seed_records=()):
         if wildcard_group and [r[1:] for r in group] == [r[1:] for r in wildcard_group]:
             records.pop((owner, kind))
             ambiguous += 1
+    conclusive_seed_keys = set()
+    for key, evidence in seed_evidence.items():
+        if evidence is None:
+            # A negative reply must not contradict a retained positive RRset.
+            if not records.get(key):
+                conclusive_seed_keys.add(key)
+            continue
+        identity, observed_hash = evidence
+        retained = records.get(identity)
+        # Includes positive CNAME substitutions: the exact replacement must
+        # actually be represented in the reviewable candidate.
+        if retained and core.digest(retained) == observed_hash:
+            conclusive_seed_keys.add(key)
     inconclusive = seed_keys - conclusive_seed_keys
     # A formerly monitored RRset cannot silently vanish from a refreshed
-    # partial reference because a request was omitted, refused or disputed.
+    # partial reference because a request was omitted, refused, disputed,
+    # or its positive answer could not be retained within the resource bound.
     summary = {"names": len(names), "queries": attempted, "positive_pairs": positive,
                "negative_pairs": negatives, "failed_pairs": failures, "conflicting_pairs": conflicts,
                "bounded": omitted, "nsec_cycle_observed": nsec_closed, "ct_ok": ct_ok,

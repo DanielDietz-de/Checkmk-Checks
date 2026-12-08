@@ -465,3 +465,41 @@ def test_ct_process_fixed_argv_and_validates_worker_result(monkeypatch):
     monkeypatch.setattr(discovery.subprocess, "run", run)
     assert discovery.ct_names(ZONE, time.monotonic() + 3) == (["www.example.test."], True)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("bound", ["records", "bytes"])
+def test_partial_refresh_cannot_drop_positively_observed_seed_at_retention_limit(monkeypatch, bound):
+    """A positive prior RRset must be present in the candidate, not merely queried."""
+    original = snap()["records"]
+    seed = [row for row in original if (row[0], row[1]) in {
+        (ZONE, "SOA"), (ZONE, "NS"), ("www.example.test.", "A"),
+    }]
+    expanded = BASE.replace("www IN A 192.0.2.80\n",
+        "".join(f"www IN A 192.0.2.{i}\n" for i in range(80, 90)))
+    network(monkeypatch, text=expanded)
+    monkeypatch.setattr(discovery, "DEFAULT_LABELS", ())
+    monkeypatch.setattr(discovery, "DEFAULT_SELECTORS", ())
+    monkeypatch.setattr(discovery, "DEFAULT_TYPES", ("SOA", "NS", "A"))
+    if bound == "records":
+        monkeypatch.setattr(core, "MAX_RECORDS", 2)
+    else:
+        apex = [row for row in seed if row[0] == ZONE]
+        monkeypatch.setattr(core, "MAX_INPUT", len(core.encoded(apex)) + 32)
+    result, report = discovery.discover_records(ZONE, ["192.0.2.53"], settings(), seed)
+    assert report["bounded"]
+    assert report["positive_pairs"] >= 3
+    assert report["unverified_previous_pairs"] == 1
+    assert result is None
+
+
+def test_partial_refresh_retains_positive_alias_replacement(monkeypatch):
+    """A positively proven CNAME substitution can be reviewed if actually retained."""
+    seed = [row for row in snap()["records"] if (row[0], row[1]) in {
+        (ZONE, "SOA"), (ZONE, "NS"), ("www.example.test.", "A"),
+    }]
+    network(monkeypatch, text=BASE.replace("www IN A 192.0.2.80", "www IN CNAME mail.example.test."))
+    candidate, report = discovery.discover_records(ZONE, ["192.0.2.53"], settings(), seed)
+    assert candidate is not None
+    assert report["unverified_previous_pairs"] == 0
+    assert any(row[:2] == ["www.example.test.", "CNAME"] for row in candidate["records"])
+    assert not any(row[:2] == ["www.example.test.", "A"] for row in candidate["records"])
