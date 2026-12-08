@@ -1,7 +1,7 @@
 # Querx Webtherm monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p35-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for Querx Webtherm environmental sensors. Creates a
@@ -57,10 +57,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `querx_webtherm` version `2.0.3`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `querx_webtherm` version `2.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `querx_webtherm/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `querx_webtherm-1.0.mkp`, `querx_webtherm-1.1.mkp`, `querx_webtherm-1.2.0.mkp`, `querx_webtherm-1.2.1.mkp`, `querx_webtherm-1.2.mkp`, `querx_webtherm-2.0.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `querx_webtherm-2.0.4.mkp`.
+- Checksum files present: `querx_webtherm-2.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

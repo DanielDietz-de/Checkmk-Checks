@@ -1,7 +1,7 @@
 # Quobyte Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for Quobyte storage clusters. Talks to the Quobyte JSON-RPC
@@ -108,10 +108,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `quobyte` version `2.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `quobyte` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `quobyte/src/info`; it declares 14 packaged files.
-- Repository MKP artifacts present: `quobyte-1.0.0.mkp`, `quobyte-1.1.0.mkp`, `quobyte-1.1.1.mkp`, `quobyte-1.1.2.mkp`, `quobyte-1.1.3.mkp`, `quobyte-1.1.4.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `quobyte-2.1.2.mkp`.
+- Checksum files present: `quobyte-2.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

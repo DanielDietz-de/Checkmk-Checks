@@ -12,8 +12,8 @@
   },
   "name": "service_now_notify",
   "title": "ServiceNow notification",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "version.min_required": "2.4.0",
-  "version.packaged": "2.5.0",
+  "version.packaged": "2.5.0p9",
   "version.usable_until": null
 }

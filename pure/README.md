@@ -1,7 +1,7 @@
 # Pure checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p30-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for Pure Storage FlashArray. Queries the FlashArray REST API
@@ -115,10 +115,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `pure` version `2.0.6`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `pure` version `2.0.7`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `pure/src/info`; it declares 16 packaged files.
-- Repository MKP artifacts present: `pure-1.0.mkp`, `pure-1.1.mkp`, `pure-1.2.0.mkp`, `pure-1.2.mkp`, `pure-1.3.0.mkp`, `pure-1.3.1.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `pure-2.0.7.mkp`.
+- Checksum files present: `pure-2.0.7.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

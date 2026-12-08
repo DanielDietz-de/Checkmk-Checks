@@ -1,7 +1,7 @@
 # MSSQL extra counters
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Additional check plugins that reuse the built-in Checkmk `mssql_counters`
@@ -70,10 +70,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `mssql_counters_extra` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `mssql_counters_extra` version `2.1.3`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `mssql_counters_extra/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `mssql_counters_ext-1.0.1.mkp`, `mssql_counters_ext-1.0.mkp`, `mssql_counters_ext-2.0.6.mkp`, `mssql_counters_ext-2.0.7.mkp`, `mssql_counters_extra-1.0.2.mkp`, `mssql_counters_extra-1.0.3.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `mssql_counters_extra-2.1.3.mkp`.
+- Checksum files present: `mssql_counters_extra-2.1.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

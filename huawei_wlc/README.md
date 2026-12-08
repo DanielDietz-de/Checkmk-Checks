@@ -1,7 +1,7 @@
 # Huawei WLC Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Legacy 1.6-era SNMP check for Huawei Wireless LAN Controllers. One service per access point reports the AP run state, management IP, up/down traffic, and the number of online users.
@@ -43,10 +43,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `huawei_wlc` version `2.0.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `huawei_wlc` version `2.0.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `huawei_wlc/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `huawei_wlc-1.0.0.mkp`, `huawei_wlc-1.0.1.mkp`, `huawei_wlc-1.0.2.mkp`, `huawei_wlc-2.0.0.mkp`, `huawei_wlc-2.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `huawei_wlc-2.0.2.mkp`.
+- Checksum files present: `huawei_wlc-2.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

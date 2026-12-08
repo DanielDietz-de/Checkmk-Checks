@@ -1,7 +1,7 @@
 # GUDE ATS Input Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p5-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for GUDE Automatic Transfer Switch devices. One `Input Status` service per device reports which input feed (Primary or Secondary) is currently active and alerts when either feed goes missing or when the active feed has switched away from the one seen at discovery time.
@@ -40,10 +40,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `gude_ats` version `2.0.3`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `gude_ats` version `2.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `gude_ats/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `gude_ats-1.0.1.mkp`, `gude_ats-1.0.mkp`, `gude_ats-2.0.0.mkp`, `gude_ats-2.0.1.mkp`, `gude_ats-2.0.2.mkp`, `gude_ats-2.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `gude_ats-2.0.4.mkp`.
+- Checksum files present: `gude_ats-2.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

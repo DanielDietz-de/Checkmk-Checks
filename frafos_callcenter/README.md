@@ -1,7 +1,7 @@
 # Frafos Callcenter Metric — legacy
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.0.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.0.0p20-blue) ![usable until](https://img.shields.io/badge/usable%20until-2.2.99-green)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.0.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue) ![usable until](https://img.shields.io/badge/usable%20until-2.2.99-green)
 <!-- compatibility-badges:end -->
 
 > **Legacy package:** this extension is explicitly limited to Checkmk 2.0–2.2. Do not install it on Checkmk 2.3, 2.4 or 2.5. It must be migrated to the current `cmk.agent_based.v2` API and tested with representative Frafos SNMP data before its compatibility cap can be raised.
@@ -59,10 +59,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `frafos_callcenter` version `1.0.1`; minimum Checkmk version `2.0.0`; maximum asserted version: 2.2.99.
+- Canonical package: `frafos_callcenter` version `1.0.2`; minimum Checkmk version `2.0.0`; maximum asserted version: 2.2.99.
 - Canonical manifest: `frafos_callcenter/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `frafos_callcenter-1.0.1.mkp`, `frafos_callenter-1.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `frafos_callcenter-1.0.2.mkp`.
+- Checksum files present: `frafos_callcenter-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

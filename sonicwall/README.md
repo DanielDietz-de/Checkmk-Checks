@@ -1,7 +1,7 @@
 # Sonicwall VPN Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP-based monitoring of SonicWall firewalls. Covers CPU and memory utilization, current connection usage, and per-VPN security association status with encryption/decryption byte rates.
@@ -55,10 +55,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `sonicwall` version `1.1.1`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `sonicwall` version `1.1.2`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `sonicwall/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `sonicwall-1.0.0-dev1.mkp`, `sonicwall-1.0.1.mkp`, `sonicwall-1.1.0.mkp`, `sonicwall-1.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `sonicwall-1.1.2.mkp`.
+- Checksum files present: `sonicwall-1.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

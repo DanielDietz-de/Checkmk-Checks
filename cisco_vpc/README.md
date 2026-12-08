@@ -1,7 +1,7 @@
 # Cisco VPC
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p18-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Suite of SNMP-based checks for Cisco virtual Port Channel (vPC) redundancy pairs (Nexus). It creates three services per device covering the vPC role / dual-active detection, the peer-keepalive link status and the consistency of host-facing vPC links.
@@ -54,10 +54,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `cisco_vpc` version `2.0.1`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `cisco_vpc` version `2.0.2`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `cisco_vpc/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `cisco_vpc-1.0.mkp`, `cisco_vpc-1.1.1.mkp`, `cisco_vpc-1.1.mkp`, `cisco_vpc-1.2.0.mkp`, `cisco_vpc-1.2.1.mkp`, `cisco_vpc-2.0.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `cisco_vpc-2.0.2.mkp`.
+- Checksum files present: `cisco_vpc-2.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

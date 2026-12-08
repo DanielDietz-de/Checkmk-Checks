@@ -1,7 +1,7 @@
 # Directory Size Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors the on-disk size of arbitrary directories on Linux, Solaris and AIX hosts. One `Size of <path>` service is created per configured directory, with optional upper WARN/CRIT levels on the folder size.
@@ -58,10 +58,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `dir_size` version `2.0.5`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `dir_size` version `2.0.6`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `dir_size/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `dir_size-1.0.0.mkp`, `dir_size-2.0.0.mkp`, `dir_size-2.0.1.mkp`, `dir_size-2.0.2.mkp`, `dir_size-2.0.3.mkp`, `dir_size-2.0.4.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `dir_size-2.0.6.mkp`.
+- Checksum files present: `dir_size-2.0.6.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Kentix SMS Gateway notification
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Bulk-capable Checkmk notification plug-in that sends SMS messages through a Kentix AlarmManager's legacy SMS gateway.
@@ -68,10 +68,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `kentix_sms_gateway` version `2.1.0`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `kentix_sms_gateway` version `2.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `kentix_sms_gateway/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `kentix-1.0.mkp`, `kentix_sms_gateway-1.0.0.mkp`, `kentix_sms_gateway-1.0.mkp`, `kentix_sms_gateway-2.0.0.mkp`, `kentix_sms_gateway-2.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `kentix_sms_gateway-2.1.1.mkp`.
+- Checksum files present: `kentix_sms_gateway-2.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

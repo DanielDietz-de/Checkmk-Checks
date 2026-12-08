@@ -1,7 +1,7 @@
 # Monitor Failed Notifications
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p8-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 A special agent that queries the local Checkmk notification log via the built-in `failed_notifications` view and raises a Checkmk service if any notification command matching a configurable regex has failed in the last 15 minutes.
@@ -66,10 +66,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `notification_monitor` version `1.0.0-dev3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `notification_monitor` version `1.0.0-dev4`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `notification_monitor/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `notification_monitor-1.0.0-dev1.mkp`, `notification_monitor-1.0.0-dev2.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `notification_monitor-1.0.0-dev4.mkp`.
+- Checksum files present: `notification_monitor-1.0.0-dev4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

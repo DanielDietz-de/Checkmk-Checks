@@ -1,7 +1,7 @@
 # HP Proliant General Status
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p5-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for the overall health of HP Proliant servers. A single `General Status` service per host reports the mapped cpqHeMibCondition together with firmware version and serial number.
@@ -50,10 +50,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `hp` version `2.0.2`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `hp` version `2.0.3`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `hp/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `hp-2.0.0.mkp`, `hp-2.0.1.mkp`, `hp-2.0.2.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `hp-2.0.3.mkp`.
+- Checksum files present: `hp-2.0.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

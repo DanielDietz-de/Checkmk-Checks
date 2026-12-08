@@ -1,7 +1,7 @@
 # HCI Cluster Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p25-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitoring for Microsoft Storage Spaces Direct / Failover Cluster (HCI) environments. A PowerShell agent plugin on a Windows host queries cluster state via the FailoverClusters cmdlets and produces sections that are evaluated by several check plugins: nodes, cluster resources, S2D storage pools, virtual disks, storage jobs, and volume performance.
@@ -67,10 +67,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `hci_cluster` version `2.0.2`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `hci_cluster` version `2.0.3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `hci_cluster/src/info`; it declares 10 packaged files.
-- Repository MKP artifacts present: `hci_cluster-1.0.1.mkp`, `hci_cluster-1.0.mkp`, `hci_cluster-1.1.0.mkp`, `hci_cluster-1.1.1.mkp`, `hci_cluster-1.2.0.mkp`, `hci_cluster-1.2.1.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `hci_cluster-2.0.3.mkp`.
+- Checksum files present: `hci_cluster-2.0.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

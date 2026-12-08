@@ -1,7 +1,7 @@
 # Unisphere PowerMax
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p2-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p7-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p2-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for Dell EMC Unisphere for PowerMax. Queries the Unisphere REST API at `https://<host>:<port>/univmax/restapi` and emits multiple Checkmk sections covering Storage Resource Pools, directors, port groups, masking views, volumes/ports, array performance, alert summaries, health scores and health checks.
@@ -88,10 +88,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `unisphere_powermax` version `3.0.12`; minimum Checkmk version `2.3.0p2`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `unisphere_powermax` version `3.0.13`; minimum Checkmk version `2.3.0p2`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `unisphere_powermax/src/info`; it declares 14 packaged files.
-- Repository MKP artifacts present: `unisphere_powermax-2.2.3.mkp`, `unisphere_powermax-2.2.4.mkp`, `unisphere_powermax-2.2.5.mkp`, `unisphere_powermax-3.0.0.mkp`, `unisphere_powermax-3.0.1.mkp`, `unisphere_powermax-3.0.10.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `unisphere_powermax-3.0.13.mkp`.
+- Checksum files present: `unisphere_powermax-3.0.13.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

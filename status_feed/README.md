@@ -1,7 +1,7 @@
 # Public status RSS/Atom feed monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors public HTTPS RSS and Atom status feeds, including AWS service feeds and Statuspage-style incident-history feeds.
@@ -80,10 +80,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `status_feed` version `1.1.0`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `status_feed` version `1.1.1`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `status_feed/src/info`; it declares 6 packaged files.
-- Repository MKP artifacts present: `status_feed-0.1.0.mkp`, `status_feed-1.0.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `status_feed-1.1.1.mkp`.
+- Checksum files present: `status_feed-1.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

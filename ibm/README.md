@@ -1,7 +1,7 @@
 # IBM Tape Library
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p5-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for IBM TS4300 tape libraries. A single `Library Info` service per host reports the library model, serial number, firmware version, and description.
@@ -43,10 +43,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `ibm` version `2.0.3`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `ibm` version `2.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `ibm/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `ibm-2.0.0.mkp`, `ibm-2.0.1.mkp`, `ibm-2.0.2.mkp`, `ibm-2.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `ibm-2.0.4.mkp`.
+- Checksum files present: `ibm-2.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

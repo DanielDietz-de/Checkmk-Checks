@@ -1,7 +1,7 @@
 # Tridium Station Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for Tridium Niagara stations (enterprise OID `.1.3.6.1.4.1.4131.1`). Probes are exposed as a flat name/value table where the value can be either a numeric reading or a textual state, and this plugin supports both, plus a rule-based cross-probe state check and a fuel tank check.
@@ -56,10 +56,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `tridium_station` version `2.0.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `tridium_station` version `2.0.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `tridium_station/src/info`; it declares 25 packaged files.
-- Repository MKP artifacts present: `TRIDIUM-1.0.mkp`, `TRIDIUM-1.1.mkp`, `tridium_station-1.1.1.mkp`, `tridium_station-2.0.0.mkp`, `tridium_station-2.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `tridium_station-2.0.2.mkp`.
+- Checksum files present: `tridium_station-2.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Bachmann EMA Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p25-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP check for Bachmann BlueNet EMA (Environmental Monitoring Adapter) GPIO ports. Discovers one service per enabled GPIO sensor and reports its mode, switch state and entity status.
@@ -46,10 +46,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `bachmann_ema` version `1.1.2`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `bachmann_ema` version `1.1.3`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `bachmann_ema/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `bachmann_ema-1.1.0.mkp`, `bachmann_ema-1.1.1.mkp`, `bachmann_ema-1.1.2.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `bachmann_ema-1.1.3.mkp`.
+- Checksum files present: `bachmann_ema-1.1.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

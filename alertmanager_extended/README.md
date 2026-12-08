@@ -1,7 +1,7 @@
 # Alertmanager with Severity Mapping
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Drop-in replacement for the built-in Checkmk Alertmanager check that adds severity remapping and lets you drive service state from the alert severity instead of only the `firing` state. Works for both alert rules and alert groups from version 1.4 of the plugin onwards.
@@ -55,10 +55,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `alertmanager_extended` version `1.4.3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `alertmanager_extended` version `1.4.4`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `alertmanager_extended/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `alertmanager_extended-1.3.0.mkp`, `alertmanager_extended-1.3.1.mkp`, `alertmanager_extended-1.4.0.mkp`, `alertmanager_extended-1.4.1.mkp`, `alertmanager_extended-1.4.2.mkp`, `alertmanager_extended-1.4.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `alertmanager_extended-1.4.4.mkp`.
+- Checksum files present: `alertmanager_extended-1.4.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

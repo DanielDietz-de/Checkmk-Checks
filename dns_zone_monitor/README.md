@@ -1,5 +1,9 @@
 # DNS Zone Monitor
 
+<!-- compatibility-badges:start -->
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p5-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue) ![usable until](https://img.shields.io/badge/usable%20until-2.5.99-green)
+<!-- compatibility-badges:end -->
+
 ## Purpose and supported scope
 
 The primary use case is **independent monitoring of externally hosted DNS when
@@ -433,10 +437,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `dns_zone_monitor` version `1.0.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
+- Canonical package: `dns_zone_monitor` version `1.0.1`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
 - Canonical manifest: `dns_zone_monitor/src/info`; it declares 10 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `dns_zone_monitor-1.0.1.mkp`.
+- Checksum files present: `dns_zone_monitor-1.0.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Alteon Application Switch monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p7-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP-based monitoring for Radware Alteon Application Switch appliances. Provides checks for MP/SP CPU cores, memory, interfaces, throughput, session counters, virtual and real server statistics and VRRP state.
@@ -61,10 +61,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `alteon_application_switch` version `3.0.0-dev3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `alteon_application_switch` version `3.0.0-dev4`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `alteon_application_switch/src/info`; it declares 25 packaged files.
-- Repository MKP artifacts present: `alteon_application_switch-2.1.8.mkp`, `alteon_application_switch-2.1.9.mkp`, `alteon_application_switch-3.0.0-dev1.mkp`, `alteon_application_switch-3.0.0-dev2.mkp`, `alteon_application_switch-3.0.0-dev3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `alteon_application_switch-3.0.0-dev4.mkp`.
+- Checksum files present: `alteon_application_switch-3.0.0-dev4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
