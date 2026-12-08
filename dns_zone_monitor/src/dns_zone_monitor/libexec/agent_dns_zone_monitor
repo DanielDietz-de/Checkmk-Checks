@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Checkmk special-agent entry point for provider-independent DNS monitoring."""
+from dns_zone_core import main
+
+if __name__ == "__main__":
+    main()
