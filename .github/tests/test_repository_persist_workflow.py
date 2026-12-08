@@ -76,10 +76,12 @@ def test_full_pull_requests_exercise_publication_transaction() -> None:
         "generate_package_reference.py --write",
         "create_mkp_index.py",
         "verify_repository_release.py",
+        "git add --all -- .",
     )
     positions = [dry_run.index(command) for command in ordered]
     assert positions == sorted(positions)
     assert "needs.select.outputs.mode == 'full'" in dry_run
+    assert dry_run.index("git add --all -- .") < dry_run.index("git diff --binary HEAD")
 
 
 def test_validation_and_guard_concurrency_are_isolated_by_event() -> None:
@@ -99,6 +101,8 @@ def test_publication_uses_release_branch_and_pull_request() -> None:
     assert "gh pr create" in workflow
     assert "HEAD:master" not in workflow
     assert "pull-requests: write" in workflow
+    assert workflow.index("verify_repository_release.py") < workflow.index("git add --all -- .")
+    assert workflow.index("git add --all -- .") < workflow.index("git commit -m")
 
 
 def test_publication_requires_exact_source_security_guard() -> None:

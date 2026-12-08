@@ -452,6 +452,9 @@ jobs:
           --source-dist "$DIST_DIR"
           --rebuilt-dist dist/rebuilt-repository-mkps
 
+      - name: Stage verified generated paths in Git
+        run: git add --all -- .
+
       - name: Upload publication dry-run diff
         if: always()
         run: git diff --binary HEAD > repository-publication-dry-run.patch

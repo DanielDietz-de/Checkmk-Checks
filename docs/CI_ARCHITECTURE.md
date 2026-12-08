@@ -91,10 +91,11 @@ For full pull requests and manual runs, the `publication-dry-run` job executes t
 3. regenerate metadata mirrors, README content, package references, and `mkp_index.json`;
 4. rebuild the staged repository state;
 5. byte-compare every rebuilt MKP with the already validated artifact;
-6. require the release configuration to be finalized; and
-7. reject any changed path outside the documented generated-output allowlist.
+6. require the release configuration to be finalized;
+7. reject any changed path outside the documented generated-output allowlist; and
+8. stage those verified changes in Git with the same operation as publication, including new artifacts and removal of superseded artifacts.
 
-The dry-run patch is retained as workflow evidence but is never committed from the validation workflow.
+Both paths use `git add --all -- .` only after verification has checked tracked changes and every non-ignored untracked path. Ignored build output remains excluded. The dry-run patch uses `git diff --binary HEAD` to retain the staged additions and deletions as workflow evidence; it is never committed from the validation workflow.
 
 ## Scheduled full validation
 
