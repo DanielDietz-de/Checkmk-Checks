@@ -538,6 +538,8 @@ def approve_delegation(root, host, zone, expected, max_age):
             raise ValueError("Delegation approval requires exact recent complete evidence")
         previous = state.get("approved_delegation", {}).get("hash")
         state["approved_delegation"] = dict(candidate, approved_at=now)
+        # Approval resolves this evidence even if the next discovery is incomplete.
+        state.pop("delegation_pending", None)
         state["history"].append({"at": now, "event": "delegation-approval",
                                  "from": previous, "to": expected})
         trim_history(state)

@@ -484,3 +484,45 @@ def test_file_snapshot_cannot_create_public_replication_disagreement(tmp_path, m
     assert result["collection"]["state"] == 1
     assert result["replication"]["state"] == 0
     assert "census_mismatch_since" not in stored(root)
+
+
+@pytest.mark.parametrize("follow_up", ["partial", "failed"])
+def test_delegation_approval_resolves_old_alarm_without_muting_new_changes(tmp_path, monkeypatch, follow_up):
+    root = seed(tmp_path)
+    settings = config(discover_authorities=True)
+    install_network(monkeypatch, delegation=delegation())
+    core.poll(root, "monitor", settings)
+    initial = stored(root)["delegation_candidate"]
+    core.approve_delegation(root, "monitor", ZONE, initial["hash"], 300)
+
+    install_network(monkeypatch, delegation=delegation("192.0.2.54"))
+    assert core.poll(root, "monitor", settings)["delegation"]["state"] == 2
+    changed = stored(root)
+    candidate = changed["delegation_candidate"]
+    assert changed["delegation_pending"]["state"] == 2
+    with pytest.raises(ValueError):
+        core.approve_delegation(root, "monitor", ZONE, initial["hash"], 300)
+    assert stored(root)["delegation_pending"] == changed["delegation_pending"]
+
+    core.approve_delegation(root, "monitor", ZONE, candidate["hash"], 300)
+    approved = stored(root)
+    assert approved["approved_delegation"]["hash"] == candidate["hash"]
+    assert "delegation_pending" not in approved
+    assert approved["approved"] == changed["approved"]
+    assert approved["history"][-1]["event"] == "delegation-approval"
+
+    failed = {"ok": False, "complete": False, "addresses": {}}
+    partial = delegation("192.0.2.54", complete=False)
+    partial.update(ns_complete=True, ds_complete=False)
+    install_network(monkeypatch, delegation=partial if follow_up == "partial" else failed)
+    assert core.poll(root, "monitor", settings)["delegation"]["state"] == 3
+    assert "delegation_pending" not in stored(root)
+
+    # A subsequent positively observed change still latches across an outage.
+    new_change = delegation("192.0.2.55", complete=False)
+    new_change.update(ns_complete=True, ds_complete=False)
+    install_network(monkeypatch, delegation=new_change)
+    assert core.poll(root, "monitor", settings)["delegation"]["state"] == 2
+    assert stored(root)["approved_delegation"]["hash"] == candidate["hash"]
+    install_network(monkeypatch, delegation=failed)
+    assert core.poll(root, "monitor", settings)["delegation"]["state"] == 2
