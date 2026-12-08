@@ -136,7 +136,8 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- '*/' README.md mkp_index.json .github/repository-mkp-release.json
+          # Verification already restricts tracked and non-ignored untracked changes.
+          git add --all -- .
           if git diff --cached --quiet; then
             echo "changed=false" >>"$GITHUB_OUTPUT"
             echo "Validated release state is already published."
