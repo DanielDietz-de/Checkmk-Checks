@@ -1,7 +1,7 @@
 # Bacula / Bareos Jobs Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors Bacula or Bareos jobs by querying the catalog database directly on the Director host. One Checkmk service per job reports the latest state and backup age.
@@ -127,10 +127,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `bacula_jobs` version `3.1.0`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `bacula_jobs` version `3.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `bacula_jobs/src/info`; it declares 6 packaged files.
-- Repository MKP artifacts present: `Bacula_Jobs-1.0.mkp`, `Bacula_Jobs-1.1.mkp`, `Bacula_Jobs-2.0.1.mkp`, `Bacula_Jobs-2.0.2.mkp`, `Bacula_Jobs-2.0.mkp`, `bacula_jobs-2.0.3.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `bacula_jobs-3.1.1.mkp`.
+- Checksum files present: `bacula_jobs-3.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

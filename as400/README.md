@@ -1,7 +1,7 @@
 # AS400 Checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p35-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP checks for IBM AS/400 (OS/400) systems. Monitors CPU load, active jobs, logged-in users and the current number of TCP connections. Based on the earlier `check_mk-as400_checks` project but rewritten for the modern `cmk.agent_based.v2` API.
@@ -61,10 +61,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `as400` version `3.0.3`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `as400` version `3.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `as400/src/info`; it declares 9 packaged files.
-- Repository MKP artifacts present: `AS400-2.0.mkp`, `AS400-2.1.mkp`, `as400-2.1.1.mkp`, `as400-2.1.2.mkp`, `as400-3.0.0.mkp`, `as400-3.0.1.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `as400-3.0.4.mkp`.
+- Checksum files present: `as400-3.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # A10 Loadbalancer Checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP-based monitoring for A10 AX loadbalancer appliances. Adds services for fans, power supplies and system temperature on top of the generic SNMP discovery.
@@ -45,10 +45,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `a10_loadbalancer` version `2.0.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `a10_loadbalancer` version `2.0.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `a10_loadbalancer/src/info`; it declares 6 packaged files.
-- Repository MKP artifacts present: `a10_loadbalancer-1.0.1.mkp`, `a10_loadbalancer-1.0.2.mkp`, `a10_loadbalancer-1.0.mkp`, `a10_loadbalancer-2.0.0.mkp`, `a10_loadbalancer-2.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `a10_loadbalancer-2.0.2.mkp`.
+- Checksum files present: `a10_loadbalancer-2.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

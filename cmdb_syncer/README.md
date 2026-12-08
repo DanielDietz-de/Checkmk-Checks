@@ -1,7 +1,7 @@
 # CMDB Syncer Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that monitors jobs running inside [CMDB Syncer](https://github.com/Bastian-Kuhn/cmdbsyncer). It can report the status of named Syncer "services" (source jobs) and optionally the state of Syncer cron jobs, with one Checkmk service per configured job. Requires CMDB Syncer 3.9 or newer because an API username is now mandatory.
@@ -64,10 +64,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `cmdb_syncer` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `cmdb_syncer` version `2.1.3`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `cmdb_syncer/src/info`; it declares 7 packaged files.
-- Repository MKP artifacts present: `cmdb_syncer-1.0.0.mkp`, `cmdb_syncer-1.1.0.mkp`, `cmdb_syncer-2.0.0.mkp`, `cmdb_syncer-2.0.1.mkp`, `cmdb_syncer-2.0.2.mkp`, `cmdb_syncer-2.0.3.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `cmdb_syncer-2.1.3.mkp`.
+- Checksum files present: `cmdb_syncer-2.1.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

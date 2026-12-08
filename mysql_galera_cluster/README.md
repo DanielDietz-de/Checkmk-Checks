@@ -1,7 +1,7 @@
 # Mysql Galera Cluster Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p8-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Adds three check plugins for MySQL/MariaDB Galera clusters on top of the
@@ -58,10 +58,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `mysql_galera_cluster` version `2.0.0-dev3`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `mysql_galera_cluster` version `2.0.0-dev4`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `mysql_galera_cluster/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `mysql_galera_cluster-2.0.0-dev1.mkp`, `mysql_galera_cluster-2.0.0-dev2.mkp`, `mysql_galera_cluster-2.0.0-dev3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `mysql_galera_cluster-2.0.0-dev4.mkp`.
+- Checksum files present: `mysql_galera_cluster-2.0.0-dev4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

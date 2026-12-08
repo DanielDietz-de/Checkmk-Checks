@@ -1,7 +1,7 @@
 # Digital Signage Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p8-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors GPU engine load on Windows hosts used as digital signage players (shop displays, airport screens, etc.). A PowerShell agent plugin samples the `GPUPerformanceCounters` WMI class and reports utilisation of the 3D, Copy, VideoProcessing and VideoDecode engines as a single Checkmk service.
@@ -68,10 +68,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `digital_signage` version `1.2.2`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `digital_signage` version `1.2.3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `digital_signage/src/info`; it declares 6 packaged files.
-- Repository MKP artifacts present: `digital_signage-1.0.0.mkp`, `digital_signage-1.1.0.mkp`, `digital_signage-1.1.1.mkp`, `digital_signage-1.2.0.mkp`, `digital_signage-1.2.1.mkp`, `digital_signage-1.2.2.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `digital_signage-1.2.3.mkp`.
+- Checksum files present: `digital_signage-1.2.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

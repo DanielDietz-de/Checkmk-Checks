@@ -1,7 +1,7 @@
 # hp_proliant_fix
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.5.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-cmk-mkp-tool%203.0.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.5.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Drop-in override for the built-in `hp_proliant_da_cntlr` check.
@@ -71,10 +71,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `hp_proliant_fix` version `1.1.0`; minimum Checkmk version `2.5.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `hp_proliant_fix` version `1.1.1`; minimum Checkmk version `2.5.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `hp_proliant_fix/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `hp_proliant_fix-1.1.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `hp_proliant_fix-1.1.1.mkp`.
+- Checksum files present: `hp_proliant_fix-1.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

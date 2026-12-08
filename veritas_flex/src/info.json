@@ -1,7 +1,7 @@
 {
   "author": "Kuhn & Ruess GmbH",
   "description": "Veritas Flex check based on local_check output\n",
-  "download_url": "",
+  "download_url": "https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/veritas_flex",
   "files": {
     "cmk_addons_plugins": [
       "veritas_flex/libexec/agent_veritas",
@@ -11,8 +11,8 @@
   },
   "name": "veritas_flex",
   "title": "Veritas Flex Appliance",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "version.min_required": "2.3.0",
-  "version.packaged": "2.3.0p25",
+  "version.packaged": "2.5.0p9",
   "version.usable_until": null
 }

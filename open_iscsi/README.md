@@ -1,7 +1,7 @@
 # Open-iSCSI session and iSOE host checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors Open-iSCSI sessions and iSOE (iSCSI offload engine) hosts on
@@ -95,10 +95,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `open_iscsi` version `2.0.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `open_iscsi` version `2.0.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `open_iscsi/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `open-iscsi-0.1.mkp`, `open-iscsi-0.2.mkp`, `open-iscsi-0.3.mkp`, `open_iscsi-1.0.0.mkp`, `open_iscsi-1.0.1.mkp`, `open_iscsi-2.0.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `open_iscsi-2.0.2.mkp`.
+- Checksum files present: `open_iscsi-2.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

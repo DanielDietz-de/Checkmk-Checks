@@ -1,7 +1,7 @@
 # Additional Azure Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p18-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p18-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p18-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Complementary special agent for Azure networking resources. Runs standalone or alongside the built-in Checkmk Azure integration and emits piggyback sections so extra services appear on the same hosts.
@@ -73,10 +73,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `azure_extras` version `1.3.0`; minimum Checkmk version `2.4.0p18`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `azure_extras` version `1.3.1`; minimum Checkmk version `2.4.0p18`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `azure_extras/src/info`; it declares 10 packaged files.
-- Repository MKP artifacts present: `azure_extras-1.0.0.mkp`, `azure_extras-1.0.1.mkp`, `azure_extras-1.2.0.mkp`, `azure_extras-1.3.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `azure_extras-1.3.1.mkp`.
+- Checksum files present: `azure_extras-1.3.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

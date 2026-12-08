@@ -1,7 +1,7 @@
 # Cohesity checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p4-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent based monitoring for a Cohesity cluster. It queries the Iris REST API on the cluster VIP and produces services for cluster-wide alerts, per-node service health, storage and metadata usage, and counts of unprotected objects.
@@ -75,10 +75,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `cohesity` version `1.5.2`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `cohesity` version `1.5.3`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `cohesity/src/info`; it declares 12 packaged files.
-- Repository MKP artifacts present: `cohesity-1.0.mkp`, `cohesity-1.1.mkp`, `cohesity-1.2.mkp`, `cohesity-1.3.1.mkp`, `cohesity-1.3.2.mkp`, `cohesity-1.3.3.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `cohesity-1.5.3.mkp`.
+- Checksum files present: `cohesity-1.5.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

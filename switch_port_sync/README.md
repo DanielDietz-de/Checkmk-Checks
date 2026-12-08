@@ -188,8 +188,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `switch_port_sync` version `1.0.2`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
 - Canonical manifest: `switch_port_sync/src/info`; it declares 5 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `switch_port_sync-1.0.2.mkp`.
+- Checksum files present: `switch_port_sync-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

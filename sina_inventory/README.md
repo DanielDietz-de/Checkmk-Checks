@@ -1,7 +1,7 @@
 # Sina Inventory
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 HW/SW inventory plugin for secunet SINA Workstations. Parses a JSON blob delivered by a SINA-side agent and writes system, hardware, BIOS, user/token and arbitrary `hwinfo` data into the Checkmk HW/SW inventory tree so that support staff can see background information on a host directly from its inventory view.
@@ -41,10 +41,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `sina_inventory` version `1.0.1`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `sina_inventory` version `1.0.2`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `sina_inventory/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `sina_inventory-1.0.0.mkp`, `sina_inventory-1.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `sina_inventory-1.0.2.mkp`.
+- Checksum files present: `sina_inventory-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
