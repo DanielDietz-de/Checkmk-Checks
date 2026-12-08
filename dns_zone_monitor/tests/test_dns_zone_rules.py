@@ -86,3 +86,12 @@ def test_security_changes_are_critical_by_default(rules):
     form = rules._zone().elements["change_state"].parameter_form
     assert form.prefill.value == "critical"
     assert {element.name for element in form.elements} == {"warning", "critical"}
+
+
+def test_native_setup_discovery_and_explicit_token_approval(rules):
+    elements = rules._zone().elements
+    assert elements["initial_discovery"].parameter_form.prefill.value is True
+    assert elements["discovery_ct"].parameter_form.prefill.value is False
+    assert elements["allow_partial_baseline"].parameter_form.prefill.value is False
+    for name in ("discovery_request", "reference_file", "baseline_approval", "delegation_approval"):
+        assert not getattr(elements[name], "required", False)
