@@ -383,6 +383,12 @@ jobs:
               --dist /work/${DIST_DIR} \
               --checkmk-version ${CHECKMK_VERSION}"
 
+      - name: Exercise DNS baseline monitoring with native Checkmk APIs
+        if: needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'dns_zone_monitor'))
+        run: |
+          docker exec --user cmk checkmk-repository-ci bash -lc \
+            "python3 /work/dns_zone_monitor/tests/site_runtime.py"
+
       - name: Show Checkmk logs on failure
         if: failure() && needs.select.outputs.mode != 'none'
         run: docker logs checkmk-repository-ci || true

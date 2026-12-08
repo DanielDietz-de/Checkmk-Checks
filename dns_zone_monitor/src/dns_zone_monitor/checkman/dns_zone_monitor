@@ -4,14 +4,38 @@ catalog: hw/network
 license: MIT
 distribution: DanielDietz-de
 description:
- Read-only complete authoritative DNS zone monitoring with explicit baseline
- approval, RRset differences, source consistency and optional active queries.
- Collection failures never replace a valid snapshot. All supported IN record
- types, TTLs and canonical wire data are included. Serial-only SOA changes
- remain in history but do not alert unless protected. Protected owner patterns
- take precedence over muted records. Incomplete active resolution is UNKNOWN.
+ Provider-independent DNS monitoring compares fresh authoritative answers with
+ a separately approved, persistent local baseline. External mode performs
+ direct DNS queries even when provider APIs, AXFR or live imports are unavailable.
+ No provider API is required. Full-zone collection is an independent optional
+ source of evidence.
+
+ External mode provides nine services. Collection describes whole-zone input.
+ Integrity and Resolution describe baseline verification. Changes contains
+ classified differences and the changed-RRset count. Replication describes
+ inconsistent servers. Availability describes reachable authoritative servers.
+ Delegation compares parent NS, DS and glue with a separately approved reference.
+ Baseline describes the approved reference. Coverage distinguishes completed
+ known-RRset checks from current whole-zone enumeration.
+
+ A failed AXFR cannot turn an observed direct-query difference into UNKNOWN.
+ A confirmed difference can remain CRIT even when other queries are incomplete.
+ Protected owners take precedence over muted owners and types. Serial-only
+ SOA changes are muted unless protected. Limits and failures remain visible:
+ completing all known queries does not prove that no unknown DNS names exist.
+ Changes between polling cycles may be missed. DNSSEC-related records can be
+ compared, but DNSSEC chain validation is not implied by this check.
+
+ A stale or absent monitoring payload results in UNKNOWN (Collection: CRIT).
+ Fresh direct observations do not make an older inventory snapshot current.
+ Inventory rows identify the approved baseline or live snapshot and carry the
+ original reference timestamp. Notification acknowledgement does not approve
+ DNS baseline or delegation changes.
+
+ Legacy complete-zone mode keeps the original five services and complete-input
+ requirement. Select the complete-zone mode explicitly when the legacy workflow is required.
 inventory:
- Five services are discovered for each configured zone: Collection, Integrity,
- Changes, Replication and Resolution. Current records are also exposed through
- HW/SW inventory when configured. Baseline approval is an explicit site-user
- operation, not a notification acknowledgement.
+ Nine services are discovered for each external-mode zone: Collection,
+ Integrity, Changes, Replication, Resolution, Availability, Delegation,
+ Coverage and Baseline. Legacy complete-zone payloads discover five services.
+ HW/SW inventory includes labelled reference records when inventory is enabled.

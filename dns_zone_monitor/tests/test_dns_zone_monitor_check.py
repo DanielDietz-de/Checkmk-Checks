@@ -1,4 +1,6 @@
-"""Exercise Checkmk service and inventory contracts using minimal public-API stand-ins."""
+"""Verify independent DNS states, honest coverage and bounded untrusted payloads."""
+
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -31,31 +33,160 @@ def check(monkeypatch):
     return module
 
 
-def test_discovery_even_on_failed_collection(check):
-    section = check.parse_dns_zone_monitor([[json.dumps({"zone": "example.test.", "ok": False, "error": "failed"})]])
-    items = [service.item for service in check.discover_dns_zone_monitor(section)]
-    assert len(items) == 5
-    assert next(check.check_dns_zone_monitor("example.test. Collection", section)).state == FakeState.CRIT
-    assert next(check.check_dns_zone_monitor("example.test. Changes", section)).state == FakeState.UNKNOWN
+def payload():
+    now = time.time()
+    value = {
+        "zone": "example.test.",
+        "mode": "external",
+        "ok": True,
+        "observed_at": now,
+        "records": [["www.example.test.", "A", 300, "c0000201", "192.0.2.1"]],
+        "hash": "a" * 64,
+        "inventory_source": "approved_baseline",
+        "inventory_observed_at": now - 86400,
+    }
+    for kind in ("collection", "integrity", "changes", "replication", "resolution", "availability",
+                 "delegation", "coverage", "baseline"):
+        value[kind] = {"state": 0, "summary": "Verified", "details": []}
+    value["changes"]["count"] = 0
+    value["resolution"]["checked"] = 2
+    value["coverage"].update(checked=2, expected=2, full_zone=True)
+    return value
 
 
-def test_duplicate_payload_rejected(check):
-    row = [json.dumps({"zone": "example.test.", "ok": False})]
-    with pytest.raises(ValueError):
-        check.parse_dns_zone_monitor([row, row])
+def section(check, data):
+    return check.parse_dns_zone_monitor([[json.dumps(data)]])
+
+
+def first_result(check, kind, data):
+    return next(check.check_dns_zone_monitor(f"example.test. {kind}", section(check, data)))
+
+
+def test_discovery_even_on_initial_failure(check):
+    data = {"zone": "example.test.", "mode": "external", "ok": False, "error": "failed"}
+    parsed = section(check, data)
+    assert len(list(check.discover_dns_zone_monitor(parsed))) == 9
+    assert first_result(check, "Collection", data).state == FakeState.CRIT
+    assert first_result(check, "Changes", data).state == FakeState.UNKNOWN
+
+
+def test_axfr_outage_cannot_hide_critical_direct_mismatch(check):
+    data = payload()
+    data["collection"] = {"state": 1, "summary": "AXFR refused"}
+    data["integrity"] = {"state": 2, "summary": "MX target changed"}
+    data["changes"] = {"state": 2, "summary": "One observed change", "count": 1}
+    data["resolution"] = {"state": 2, "summary": "Authoritative answer differs", "checked": 2}
+    assert first_result(check, "Collection", data).state == FakeState.WARN
+    for kind in ("Integrity", "Changes", "Resolution"):
+        assert first_result(check, kind, data).state == FakeState.CRIT
+    assert first_result(check, "Availability", data).state == FakeState.OK
+
+
+def test_no_baseline_never_appears_as_zero_change_success(check):
+    data = payload()
+    data.update(records=[], hash=None, inventory_source="none", inventory_observed_at=None)
+    data["baseline"] = {"state": 1, "summary": "Reference must be approved"}
+    data["changes"].update(state=3, summary="No trusted reference")
+    data["integrity"].update(state=3, summary="No trusted reference")
+    data["coverage"].update(state=3, summary="No known RRsets", checked=0, expected=0, full_zone=False)
+    assert first_result(check, "Baseline", data).state == FakeState.WARN
+    assert first_result(check, "Changes", data).state == FakeState.UNKNOWN
+    assert list(check.inventory_dns_zone_monitor(section(check, data))) == []
+
+
+def test_partial_coverage_cannot_claim_ok_and_does_not_mask_mismatches(check):
+    data = payload()
+    data["coverage"].update(checked=1, expected=2, full_zone=False)
+    assert first_result(check, "Coverage", data).state == FakeState.UNKNOWN
+    data["coverage"]["state"] = 2
+    assert first_result(check, "Coverage", data).state == FakeState.CRIT
+    data["coverage"].update(state=0, checked=2)
+    result = first_result(check, "Coverage", data)
+    assert result.state == FakeState.WARN
+    assert "unknown DNS names" in result.summary
 
 
 def test_stale_data_never_ok_or_inventoried(check):
-    data = {"example.test.": {"ok": True, "observed_at": time.time() - 301, "records": []}}
-    assert next(check.check_dns_zone_monitor("example.test. Integrity", data)).state == FakeState.UNKNOWN
-    assert list(check.inventory_dns_zone_monitor(data)) == []
+    data = payload()
+    data["observed_at"] = time.time() - 301
+    assert first_result(check, "Integrity", data).state == FakeState.UNKNOWN
+    assert first_result(check, "Collection", data).state == FakeState.CRIT
+    assert list(check.inventory_dns_zone_monitor(section(check, data))) == []
 
 
-def test_full_inventory_and_protected_change(check):
-    data = {"example.test.": {"ok": True, "observed_at": time.time(), "records": [
-        ["www.example.test.", "A", 300, "c0000201", "192.0.2.1"]
-    ], "changes": {"state": 2, "summary": "protected change", "count": 1, "details": ["old -> new"]}}}
-    assert next(check.check_dns_zone_monitor("example.test. Changes", data)).state == FakeState.CRIT
-    entry = next(check.inventory_dns_zone_monitor(data))
+def test_inventory_keeps_reference_provenance_and_original_timestamp(check):
+    data = payload()
+    entry = next(check.inventory_dns_zone_monitor(section(check, data)))
     assert entry.key_columns["owner"] == "www.example.test."
     assert entry.inventory_columns["ttl"] == 300
+    assert entry.inventory_columns["source"] == "approved_baseline"
+    assert entry.inventory_columns["reference_timestamp"] == int(data["inventory_observed_at"])
+    data["inventory_source"] = "live_snapshot"
+    assert list(check.inventory_dns_zone_monitor(section(check, data))) == []
+    data["inventory_observed_at"] = time.time()
+    assert next(check.inventory_dns_zone_monitor(section(check, data))).inventory_columns["source"] == "live_snapshot"
+
+
+def test_legacy_payload_keeps_original_service_names(check):
+    data = payload()
+    for key in ("mode", "collection", "integrity", "availability", "delegation", "coverage", "baseline",
+                "inventory_source", "inventory_observed_at"):
+        del data[key]
+    parsed = section(check, data)
+    assert [service.item for service in check.discover_dns_zone_monitor(parsed)] == [
+        "example.test. Collection", "example.test. Integrity", "example.test. Changes",
+        "example.test. Replication", "example.test. Resolution",
+    ]
+    assert first_result(check, "Collection", data).state == FakeState.OK
+    entry = next(check.inventory_dns_zone_monitor(parsed))
+    assert entry.inventory_columns["source"] == "live_snapshot"
+
+
+def test_duplicate_payload_and_json_keys_rejected(check):
+    row = [json.dumps({"zone": "example.test.", "ok": False})]
+    with pytest.raises(ValueError, match="Duplicate DNS zone"):
+        check.parse_dns_zone_monitor([row, row])
+    with pytest.raises(ValueError, match="Duplicate JSON"):
+        check.parse_dns_zone_monitor([['{"zone":"example.test.","ok":true,"ok":false}']])
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda data: data.pop("integrity"),
+    lambda data: data["coverage"].update(checked=3, expected=2),
+    lambda data: data["resolution"].update(checked=True),
+    lambda data: data["changes"].update(count=-1),
+    lambda data: data["baseline"].update(state="0"),
+    lambda data: data.update(zone="example.test.\n<<<local>>>"),
+    lambda data: data.update(inventory_source="provider_api"),
+    lambda data: data["records"][0].__setitem__(2, -1),
+    lambda data: data["records"][0].__setitem__(3, "not-hex"),
+    lambda data: data.update(observed_at=float("nan")),
+    lambda data: data.update(observed_at=10**1000),
+    lambda data: data.update(zone="example.\u2028test."),
+    lambda data: data.update(ok=1),
+])
+def test_malformed_and_adversarial_payloads_rejected(check, mutate):
+    data = copy.deepcopy(payload())
+    mutate(data)
+    with pytest.raises(ValueError):
+        section(check, data)
+
+
+def test_control_characters_cannot_inject_check_output(check):
+    data = payload()
+    data["changes"].update(state=2, count=1, summary="TXT changed\n0 other-service | fake=0",
+                           details=["value\r\nnext\x00|metric=1"])
+    results = list(check.check_dns_zone_monitor("example.test. Changes", section(check, data)))
+    for result in results:
+        for field in ("summary", "notice"):
+            if hasattr(result, field):
+                text = getattr(result, field)
+                assert "\n" not in text and "\r" not in text and "\x00" not in text and "|" not in text
+
+
+def test_whole_section_bound_and_malformed_items(check, monkeypatch):
+    monkeypatch.setattr(check, "MAX_SECTION", 10)
+    with pytest.raises(ValueError, match="size bound"):
+        section(check, payload())
+    assert next(check.check_dns_zone_monitor("invalid-item", {})).state == FakeState.UNKNOWN
+    assert next(check.check_dns_zone_monitor("example.test. Unknown", {})).state == FakeState.UNKNOWN

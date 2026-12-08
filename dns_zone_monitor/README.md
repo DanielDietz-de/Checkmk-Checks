@@ -1,134 +1,429 @@
 # DNS Zone Monitor
 
-## Purpose and compatibility
+## Purpose and supported scope
 
-Read-only forward and reverse DNS zone monitoring for Checkmk 2.4 and 2.5
-(targets; clean-site validation is required before release). Supports standard
-IN-class AXFR over TCP (including Microsoft DNS, BIND and compatible DNS servers)
-and complete standard zone-file exports from other DNS implementations. Requires
-dnspython in the Checkmk site Python environment. No DNS writes or automatic
-baseline approval. A public DNS lookup cannot enumerate an arbitrary zone.
+The primary use case is **independent monitoring of externally hosted DNS when
+the provider's management interface or API is unavailable**. The special agent
+runs on the Checkmk site and checks authoritative DNS answers against a
+persistent, explicitly approved local reference. Direct checks continue when
+AXFR is refused, live exports are stale, or public delegation discovery fails.
 
-## Architecture, configuration and security
+The plugin uses standard DNS through `dnspython`. It does not invoke `dig`,
+use a provider API, or require access to a provider's control panel. A successful
+AXFR adds a complete current zone inventory. Without AXFR, the plugin can verify
+known owner/type pairs and all values in those RRsets; it cannot prove that
+arbitrary new names or unqueried record types do not exist. This limitation is
+reported by the Coverage service.
 
-The special agent runs on the Checkmk server; configure **Setup > Agents >
-Other integrations > DNS Zone Monitor** on a dedicated monitoring host.
-Add 1–16 distinct zones, each with 1–8 ordered sources. The first is primary.
-Use `axfr:192.0.2.53` (literal IPv4 or IPv6, TCP port 53) or
-`file:example-export`. Sources must represent the same DNS view.
-Allow AXFR only from the site and only for the chosen zones; use TSIG where
-supported. No recursive resolver is used. Rule editing grants access to internal
-authoritative servers and private site imports, so limit to trusted admins.
-For Windows AD DNS, configure restricted zone transfers on each server or
-provide a complete export using the packaged native PowerShell exporter and a trusted export
-transport. Native DNS audit event ingestion, direct vendor APIs and Bakery
-deployment are not implemented in this initial version. Standard zone-file
-exports from provider APIs are accepted only when complete and authoritative;
-snapshot differences cannot detect changes reverted between polls.
+Targets are Checkmk 2.4 and 2.5 using Check API V2, Rulesets API V1 and Server-side
+Calls API V1. Consult the current canonical `src/info` compatibility bounds and
+the exact pull request/release validation before installing. The Checkmk site
+Python environment must include `dnspython`; there is no separate runtime Python
+environment or provider SDK to install. All DNS reads are read-only.
 
-Site-user private storage: `~/var/check_mk/dns_zone_monitor` (0700).
-Optional TSIG: create its `keys` subdirectory (0700) and a 0600 site-owned
-JSON file named after the rule's key ID plus .json. The keys are name, secret
-(base64 from the DNS administrator), and optional algorithm (hmac-sha256 by
-default). Never paste actual credentials into Setup, command lines or Git.
-One key applies to all AXFR sources in a zone; use file exports if separate
-keys are necessary. TSIG authenticates transfers, but does not encrypt DNS
-data. Use a protected network or encrypted tunnel as needed.
-For file exports, create the `imports` subdirectory (0700); securely stage a
-complete standard DNS zone file as `<id>.zone` (0600, site-owned) and atomically
-rename into place only after successful export. The configured maximum age
-defaults to 900 seconds. Includes and GENERATE directives are disabled.
-DNS inventory and check details contain sensitive DNS values: limit site,
-inventory, state and backup access. Do not send production data to public GitHub.
+## How external monitoring works
 
-Optional protection/muting uses shell-style glob patterns on lower-case absolute
-names with trailing dots, e.g. `dc*.example.test.`. Protected RRset changes are
-CRIT; other changes WARN unless muted by owner pattern or uppercase RR type.
-Serial-only SOA progression is muted unless protected. TTL and all RDATA changes
-are retained. Dynamic DHCP entries can be explicitly muted by name; AXFR does
-not expose Microsoft aging timestamps. No automatic DHCP classification.
-Replication is WARN for a configurable 300-second grace period, then CRIT.
-Resolution is disabled by default; enable up to 1000 direct authoritative TCP
-queries per zone per cycle. Delegation/glue and DNSSEC proof records are excluded
-from active comparison but included in snapshots. A bounded incomplete run is
-UNKNOWN; no silent claim of complete validation. No DNSSEC chain validation.
+For each configured zone, the collector independently maintains the following
+evidence:
 
-## Windows native export without AXFR
+1. **Approved DNS reference.** A complete, trusted zone export can be staged and
+   approved locally, including an older known-good export. Successful public
+   DNS collection is not a prerequisite. Normal polling never approves changes
+   or replaces this reference.
+2. **Public delegation.** Standard DNS discovery follows the public hierarchy
+   and obtains parent NS, DS, glue and authoritative server addresses. This has
+   its own approved reference. Previously approved endpoints and explicitly
+   pinned IP addresses remain query targets alongside newly discovered ones.
+3. **Direct authoritative answers.** The collector queries eligible known
+   owner/type pairs at the selected endpoints with recursion disabled. Expected
+   values always come from the approved reference. It compares all canonical
+   RRset values and TTLs, without following an attacker-supplied CNAME or using
+   a recursive resolver's cache.
+4. **Optional complete collection.** After direct checks, a separate time budget
+   is used for AXFR or explicitly configured live zone-file imports. A failed
+   transfer cannot consume the direct-query budget or suppress direct findings.
 
-The packaged `deployment/Export-DnsZoneMonitor.ps1` runs on a Windows DNS
-server with the DnsServer module and DNS export permissions. It validates the
-zone type, checks the SOA serial before/after export, normalizes the exported
-master file to UTF-8, and replaces the local output atomically. Copy the script
-from the installed add-on directory to the DNS server. Before scheduling it,
-create a private Windows directory with an ACL restricted to the service
-identity and administrators (the script does not change Windows ACLs).
-For example, on the DNS server:
+Direct answers detect replacements, additions within known RRsets, and
+authoritatively proven deletions. Transport errors, SERVFAIL, refusal, malformed
+responses and missing authoritative evidence are failures to verify; they are
+not treated as deleted records. Parent-side child delegations need different
+DNS evidence from ordinary authoritative records. Glue, data below child-zone
+delegations or DNAMEs, and volatile DNSSEC proof/signature records have explicit
+direct-query exclusions. Complete AXFR snapshots still retain their records.
+
+The collector keeps source-specific findings. A previously observed difference
+does not disappear merely because a later query times out. Matching evidence
+from the same source and RRset, or explicit baseline approval, resolves the
+finding. The Changes count can therefore include the same RRset from several
+servers or collection sources. It is not a unique-owner count.
+
+## Installation on the Checkmk server
+
+Use the repository's validated MKP and matching checksum. For an unmerged
+change, use artifacts from that pull request's successful repository validation
+workflow. Generated release artifacts are published by the existing release
+pipeline; source files alone do not constitute a validated release.
+
+On the Checkmk server, verify the downloaded checksum. For the current package:
+
+```bash
+sha256sum --check dns_zone_monitor-1.0.0.mkp.sha256
+```
+
+Install and enable the MKP through Checkmk Setup or the supported `mkp`
+commands as the site user. This does not deploy anything to production DNS
+servers, change DNS records, grant AXFR permissions, create rules or approve a
+reference.
+
+The entry point is installed at:
+
+```text
+~/local/lib/python3/cmk_addons/plugins/dns_zone_monitor/libexec/agent_dns_zone_monitor
+```
+
+Its adjacent helpers implement private state and full collection
+(`dns_zone_core.py`), external monitoring (`dns_zone_external.py`), direct
+queries (`dns_zone_probe.py`) and public delegation discovery
+(`dns_zone_delegation.py`). Check and inventory logic run in Checkmk; no
+privileged DNS agent is required for public external monitoring.
+
+## Configure external DNS monitoring in Setup
+
+Create a dedicated Checkmk monitoring host and configure **Setup > Agents >
+Other integrations > DNS Zone Monitor**. Enable the special-agent data source
+for the host and add one or more zones. The host name used in the CLI below
+must exactly match this Checkmk host: private references are scoped by host and
+zone.
+
+| Field | Default and behavior |
+|---|---|
+| DNS zone | Required; forward or reverse DNS name. Up to 16 distinct zones per rule. |
+| Monitoring mode | `external`: direct reference checks continue independently of full collection. `zone` selects the original transfer/import-first workflow. |
+| Discover public authoritative servers and delegation | Enabled. Disable for private DNS zones and supply explicit query-server IPs. |
+| Pinned authoritative server IP addresses | Optional list of up to 16 literal IPv4/IPv6 addresses, independent of AXFR. |
+| Optional complete zone sources | Up to 8 distinct `axfr:IP` or `file:export-id` values. If omitted in external mode, the collector tries AXFR at discovered/pinned targets, subject to its transfer bound. |
+| TSIG key file ID | Optional reference to a private key file. Contains no secret. Used for explicitly configured AXFR sources. |
+| State for detected DNS content changes | CRIT for external monitoring. WARN is selectable. |
+| Protected owner patterns | Changes always CRIT; protection takes precedence over muting. |
+| Muted owner patterns / RR types | Keep changes in the history while suppressing content alerts for those patterns/types. |
+| Replication grace | 300 seconds; direct-answer inconsistency is WARN during grace and CRIT afterwards. |
+| Maximum export age | 900 seconds for live file imports; range 1–86,400. Does not expire an approved reference. |
+| Maximum authoritative queries per zone | 20,000; range 1–200,000 in external mode. The budget counts RRset/server pairs. |
+| Timeout per DNS query | 2 seconds; range 0.2–10. |
+| Direct-query time budget per zone | 45 seconds; range 5–300. |
+| Full-zone collection budget per zone | 8 seconds; range 1–60. Independent of direct queries. |
+
+An external configuration needs an approved local reference and usable
+authoritative targets. Automatic public discovery can supply those targets;
+explicit pins remain useful during a delegation outage. All configured sources
+must represent the same DNS view. The union of pinned, approved and discovered
+targets has a 64-endpoint bound; hitting the bound is reported as incomplete
+coverage. Automatic AXFR attempts are limited to eight targets.
+
+Owner patterns are shell-style globs against lower-case absolute names,
+including the trailing dot, for example `mail.example.org.` or
+`dc*.example.org.`. RR-type muting uses uppercase type names. Serial-only SOA
+progression is muted unless its owner is protected. The plugin never uses an
+unchanged SOA serial as a reason to skip direct verification. DNSSEC signature
+refreshes and dynamic client records need an intentional policy; there is no
+automatic classification of DHCP registrations or Microsoft aging timestamps.
+
+The listed independent query/collection budgets apply to external mode.
+Configure the Checkmk special-agent/data-source timeout to cover discovery,
+direct checks and collection for all zones in the rule. Public discovery has
+a separate allowance of up to 15 seconds per zone. The collector runs up to four zones concurrently; each zone uses at most eight
+DNS query workers. Distribute large or slow zones over several monitoring
+hosts. Keep total collection comfortably below the 300-second observation
+freshness limit: increasing the datasource timeout alone does not make old
+observations fresh. Choose the polling interval through normal Checkmk service
+scheduling; do not set it longer than the observation-freshness policy without
+accounting for the resulting stale-data state.
+
+## Establish a trusted local DNS reference
+
+Use an independently reviewed, complete standard zone file. A known-good
+backup or a reference maintained outside the DNS provider is suitable. A
+currently retrieved provider export must be reviewed before it is treated as
+trusted, particularly during an incident.
+
+On the Checkmk server, as the site user, create private storage:
+
+```bash
+install -d -m 0700 "$OMD_ROOT/var/check_mk/dns_zone_monitor"
+install -d -m 0700 "$OMD_ROOT/var/check_mk/dns_zone_monitor/imports"
+```
+
+Place the reviewed file in
+`$OMD_ROOT/var/check_mk/dns_zone_monitor/imports/example-reference.zone`,
+owned by the site user with mode 0600. The plugin refuses symlinks, non-regular
+files, foreign owners and group/world-accessible input files. Export IDs use
+letters, digits, dot, underscore and hyphen and must start with an alphanumeric
+character.
+
+Set a shell variable for the installed entry point, then stage the reference:
+
+```bash
+dns_zone_agent="$OMD_ROOT/local/lib/python3/cmk_addons/plugins/dns_zone_monitor/libexec/agent_dns_zone_monitor"
+"$dns_zone_agent" --host dns-monitor --stage-baseline example.org. --file example-reference
+"$dns_zone_agent" --host dns-monitor --inspect example.org.
+```
+
+Staging parses the whole zone, normalizes it and creates an approval candidate.
+It prints the canonical SHA-256 hash and record count. The import file's age is
+irrelevant here because it supplies the desired reference, not a claim about
+current public DNS. Staging never changes an already approved reference.
+
+Review the staged records and provenance from `--inspect`. Replace
+`REVIEWED_SHA256` below with the exact staged hash, then approve:
+
+```bash
+"$dns_zone_agent" --host dns-monitor --approve example.org. --hash REVIEWED_SHA256
+```
+
+Approval requires the exact recently staged candidate, within 300 seconds by
+default. `--max-age` accepts 1–3600 seconds. A wrong hash, changed candidate,
+expired candidate or invalid persisted identity is rejected. Restage and review
+if necessary. Once approved, the reference persists across process restarts,
+AXFR refusal, provider-management outages and stale live exports.
+
+If no explicit import candidate exists, `--approve` can also approve an exact
+recent complete observation from the original collection workflow, but only
+when every requested source was successfully collected and consistent. Partial
+query results can never become a baseline.
+
+`--inspect` exports private state as JSON, including records, approvals,
+observed findings and retained history. Treat it as sensitive DNS configuration.
+Acknowledging a Checkmk notification does not approve any reference.
+
+## Approve parent delegation separately
+
+After a successful public discovery, inspect the zone's
+`delegation_candidate`. Review its parent NS, DS, glue and server addresses
+against the intended delegation and independently known infrastructure.
+Approval of zone contents does not approve a delegation change.
+
+Use the exact reviewed delegation hash:
+
+```bash
+"$dns_zone_agent" --host dns-monitor --approve-delegation example.org. --hash REVIEWED_DELEGATION_SHA256
+```
+
+Delegation approval has the same default 300-second freshness window and
+requires complete recent discovery evidence. It does not overwrite the DNS
+content reference. Old approved endpoints remain in the monitoring target
+union while a changed delegation is investigated.
+
+A DS comparison detects changes in the parent trust configuration.
+The plugin does **not** cryptographically validate the complete DNSSEC chain.
+The presence of DNSSEC records, the DO request bit or matching DS data must not
+be interpreted as proof that the returned zone content is legitimate.
+
+## Checkmk services, metrics and inventory
+
+Activate changes and run service discovery on the monitoring host. On the
+Checkmk server as the site user, diagnostic commands are:
+
+```bash
+cmk -d dns-monitor
+cmk -II dns-monitor
+```
+
+These commands can print DNS values. Store or share diagnostic output only
+after sanitizing it. A correctly configured external zone discovers nine
+services named `DNS Zone <absolute-zone-name> <kind>`:
+
+| Kind | What it establishes |
+|---|---|
+| Collection | Availability of complete AXFR/live-import evidence. A failed optional transfer is WARN and does not stop independent content checks. |
+| Integrity | Approved-reference integrity based on direct answers and available full-snapshot evidence. A known CRIT finding is preserved despite other missing evidence. |
+| Changes | Source-specific observed differences, including retained unresolved findings. |
+| Replication | Consistency of available authoritative answers; a single endpoint cannot prove cross-server consistency. |
+| Resolution | Completed direct baseline comparisons, independently of collection success. |
+| Availability | Authoritative endpoints providing usable answers and failed DNS queries. This is more than a TCP-connect test. |
+| Delegation | Parent NS, DS, glue and server-address comparison against its own approved reference. |
+| Coverage | Completed/expected known-RRset queries, exclusions and whether complete live enumeration is available. |
+| Baseline | Availability, identity and provenance of the persistent approved DNS reference. |
+
+With a healthy approved reference but refused AXFR, Integrity and Resolution
+can report successful known-record checks while Collection and Coverage warn
+about missing full-zone enumeration. A changed known MX, A, TXT or other RRset
+still raises CRIT by default in that situation. Without an approved baseline,
+content status is UNKNOWN; the service cannot honestly report zero changes.
+
+Coverage is OK only when the direct pass is complete and complete public
+AXFR coverage is available for all monitored targets. Completing every known
+query without whole-zone enumeration is WARN. Budget exhaustion, unavailable
+answers or omitted targets make coverage UNKNOWN. A live local export is not
+proof that the public nameservers contain no additional names or types.
+
+Metrics include `dns_zone_records`, `dns_zone_changed_rrsets`,
+`dns_zone_queries`, `dns_zone_checked_rrsets` and
+`dns_zone_expected_rrsets`. Enable Checkmk HW/SW inventory if desired.
+Inventory prefers the approved reference and labels rows as
+`approved_baseline` with the original approval timestamp. If no approved
+reference exists, a current complete observation can be labelled
+`live_snapshot`. Direct fragments are never advertised as a complete
+inventory; old live snapshots are not relabelled as fresh.
+
+## Optional AXFR, live file imports and Windows export
+
+For AXFR, allow TCP DNS transfers from the monitoring site only. A source
+`axfr:192.0.2.53` uses that literal IPv4/IPv6 address on TCP port 53.
+A transfer is accepted only with valid completion, apex SOA/NS, supported class,
+and the record/size bounds. Canonicalization includes TTL and all IN record
+types, including unknown types represented by their wire data.
+
+For optional TSIG, create
+`$OMD_ROOT/var/check_mk/dns_zone_monitor/keys` with mode 0700. Put a 0600,
+site-owned `<key-id>.json` there with fields `name`, `secret` (base64 key
+from the DNS administrator), and optional `algorithm` (default
+`hmac-sha256`). Configure only the ID in Setup. One zone key applies to its
+explicit AXFR sources; automatic AXFR attempts do not transmit that key to
+newly discovered servers. TSIG authenticates DNS transfers; it does not
+encrypt their contents.
+
+A live `file:export-id` source reads `imports/export-id.zone`. Publish a
+complete file atomically only after the exporting job has succeeded. Preserve
+its original modification time through transfer; renewing timestamps on old
+content defeats freshness checking. The default live-import age is 900
+seconds. Includes and GENERATE directives are disabled. A trusted historical
+reference uses the separate staging command above rather than repeatedly
+pretending to be a fresh live import.
+
+The packaged `deployment/Export-DnsZoneMonitor.ps1` is an optional native
+exporter for Windows DNS. Run it locally on an authorized DNS server with the
+DnsServer module and DNS export permissions. It checks the zone type and SOA
+serial before/after export, normalizes the master file to UTF-8 and replaces
+its output atomically. Create a private output directory beforehand, with an
+ACL restricted to the service identity and administrators; the script does
+not change ACLs.
+
+For example, on the Windows DNS server:
 
 ```powershell
 .\Export-DnsZoneMonitor.ps1 -Zone example.test -ExportId dns-a -OutputDirectory C:\DNSMonitorExports
 ```
 
-Use an existing authenticated, encrypted file transport with least privilege
-to copy the completed file into the site import directory as `dns-a.zone`.
-Preserve the exporter modification time and atomically rename after successful
-transfer; do not renew timestamps for old data. Schedule export and transfer
-within the configured age limit. Use a distinct export ID for each server.
-The script does not create a scheduled task or grant access. Windows DNS
-policies/zone scopes beyond the exported default view and audit events between
-exports are not covered. Validate the output on each target Windows version.
+Use an existing authenticated, encrypted file transport to deliver the
+completed export to the site's private import directory. Schedule the exporter
+and transport inside the live-import freshness limit. The script creates no
+scheduled tasks, changes no DNS records and grants no permissions. Validate
+the exporter on the target Windows Server version. Default-view exports do not
+cover every Windows DNS policy/zone-scope view.
 
-## Install, discover and approve
+## Security and operational boundaries
 
-Download the validated MKP and checksum from the repository release and run
-`sha256sum --check dns_zone_monitor-1.0.0.mkp.sha256` on the Checkmk server.
-As site user install/enable using Setup or the supported mkp commands for the
-site version. Set up the rule, activate changes, and discover services with
-`cmk -II <monitoring-host>`; inspect output using `cmk -d <monitoring-host>`.
-Enable HW/SW inventory for the host if desired. Five services per zone cover
-collection, integrity, changes, replication and resolution; metrics include
-record count, changed RRset count and query count.
+All monitoring runs as the Checkmk site user. Rules can direct queries toward
+internal DNS servers and select private site imports, so restrict rule editing
+to trusted administrators. Public discovery and direct verification need
+outbound standard DNS access: public discovery uses UDP with TCP fallback
+for truncated replies, while direct baseline checks and AXFR use TCP.
+Blocking that egress results in incomplete monitoring rather than a
+provider-API fallback. Public discovery accepts only public unicast destinations,
+follows bounded referrals, validates glue scope and resolves out-of-bailiwick
+nameserver addresses through standard DNS. It checks every advertised parent
+nameserver identity using a working address; it does not reach every anycast
+instance or every parent IP from one network location. Standard DNS answers marked
+authoritative are not a cryptographic trust boundary.
 
-First successful observation is WARN until explicitly approved. On the site
-server as the site user, inspect private state:
-```bash
-~/local/lib/python3/cmk_addons/plugins/dns_zone_monitor/libexec/agent_dns_zone_monitor --host dns-monitor --inspect example.test.
-```
-Review the current hash, complete records, history and consistency. Approve only
-the exact reviewed hash (within 300 seconds by default):
-```bash
-~/local/lib/python3/cmk_addons/plugins/dns_zone_monitor/libexec/agent_dns_zone_monitor --host dns-monitor --approve example.test. --hash <reviewed-sha256>
-```
-The command rejects outdated, divergent or racing observations. Acknowledging a
-Checkmk notification does not approve any changes. Inspect also exports the
-full canonical snapshot as JSON. State is versioned, locked and atomically
-updated. History retains up to 30 transitions/approvals, reduced if the 96 MiB
-per-zone cap requires it; back up the private state for longer retention.
+Persistent state is scoped to the Checkmk host and zone, schema-versioned,
+site-owned and mode 0600 under a private 0700 directory. File locks serialize
+polling and approval. Writes use atomic replacement and durable flushing;
+stored approved/current snapshots are checked against their canonical hashes.
+This protects against accidental inconsistency; a hash is not a defence
+against an attacker who can rewrite the site user's state and hashes.
 
-## Failure behavior and troubleshooting
+Complete snapshots are bounded to 20,000 records and 16 MiB. Per-zone state
+is bounded to 96 MiB. Retained history contains up to 30 transitions/approvals
+and is trimmed further when necessary for the size limit. Pending findings
+are retained separately, with an 8 MiB detail bound for each query/census
+evidence group and at most 64 census-source identities. Overflow preserves
+change hashes, a visible status and bounded samples; it cannot conceal a
+proven critical change. A state-write failure reports Collection CRIT while
+preserving the DNS check results already obtained. Back up the private
+directory for recovery and longer history. Aggregate special-agent output is
+allocated at most 32 MiB per invocation. If inventory would exceed its zone's
+share, the collector suppresses that inventory, reports the limit, and keeps
+independent check statuses. Confirmed alarms are never replaced with an empty
+successful zone. Oversized or corrupt data is never accepted
+as a successful empty zone.
 
-Transfers require apex SOA/NS and valid AXFR completion, bounded to 20,000
-records and 16 MiB per snapshot. Site-side collection has a shared 45-second
-budget per rule and a 32 MiB aggregate output cap. Set Checkmk datasource timeout appropriately and distribute
-large deployments over monitoring hosts. Any missing source fails the
-collection; existing baseline/history is preserved and approval is disabled until a successful observation. No partial snapshots.
-Inspect permissions, source addresses, TSIG setup, file age and zone transfer
-ACLs. Missing/stale data cannot appear as zero changes: collection is CRIT,
-dependent services UNKNOWN. Checkmk service observation freshness is 300 seconds.
-No automatic import of earlier history. Do not use the plugin as a substitute
-for a DNS audit log or backup.
+DNS values, including TXT contents, may contain sensitive information. Protect
+Checkmk inventory, service details, state exports and backups. Never commit
+production zone inventories, secrets or private DNS audit data to the public
+repository.
 
-## Upgrade, removal and evidence
+## Failure analysis and incident use
 
-Retain private state and site configuration in backups. Schema version 1 is
-explicit; unsupported state versions fail closed. Remove rules, rediscover
-services, remove the MKP via Setup or mkp, then revoke transfer permissions and
-securely archive/remove the private state and export/TSIG files. Restore from
-backup for rollback, not from stale monitoring output.
+Start with Baseline, Availability and Coverage:
 
-Focused tests cover canonicalization, unknown types, mutation/TTL/serial
-classification, exact approval, failure preservation, and configuration bounds.
-Live Windows/BIND and provider integration must be validated in the target
-environment; this repository contains synthetic fixtures only.
+- **No baseline:** stage a trusted export, review it and approve the exact hash.
+  Do not seed an incident baseline automatically from potentially changed DNS.
+- **AXFR refused or stale import:** independent direct checks continue. Inspect
+  Coverage to see the known-RRset and unknown-name limitations.
+- **Delegation discovery unavailable:** approved/pinned endpoints remain usable.
+  Investigate DNS egress and parent responses; incomplete public delegation is
+  not silently accepted as unchanged.
+- **Observed drift followed by timeout:** the earlier finding remains until
+  matching evidence or explicit reference approval resolves it.
+- **Many query failures:** verify target IPs, DNS service availability and
+  authoritative behavior. SERVFAIL/timeouts are not counted as deletions.
+- **Incomplete coverage:** inspect exclusions, endpoint/query caps and budgets.
+  Increase a bounded budget only when needed, or split zones over hosts.
+- **Private-file/state failure:** inspect ownership, permissions, symlinks,
+  JSON integrity and available storage as the site user.
+- **Stale monitoring observation:** fix scheduling/collector duration. Fresh
+  collection status must not be manufactured by renewing stored timestamps.
+
+The current network viewpoint is the Checkmk site's DNS path. An additional
+independent Checkmk site can run the same package and separately approved
+reference to compare another viewpoint. This change does not deploy such an
+instance. Anycast DNS, geographic answers, split views and deliberate traffic
+steering require an appropriate reference per viewpoint. A legitimate dynamic
+RRset will alert when its approved values change unless an intentional policy
+suppresses it.
+
+## Upgrade, removal and validation evidence
+
+Existing state schema 1 and canonical zone/host identities remain usable.
+Previously saved rules without a mode now use the external default; review
+their target and baseline configuration before activating the upgrade.
+Select `zone` explicitly when retaining the old complete-collection
+workflow. Legacy payloads retain the five original service identities;
+external mode adds Availability, Delegation, Coverage and Baseline. Rediscover
+services after changing mode.
+
+Keep private state and rule backups before upgrading. Rollback restores the
+matching prior package/configuration and preserved state, not partial query
+output. Remove the special-agent rules and discovered services before removing
+the MKP. Revoke any transfer permissions and remove/securely archive site-side
+imports, TSIG files and private state when no longer needed. If used, separately
+remove Windows exporter schedules and transport jobs.
+
+Focused synthetic tests exercise refused/truncated AXFR, local reference
+approval, direct manipulations during source outages, preserved findings,
+authoritative/negative-response rules, delegation logic, coverage accounting,
+parser bounds, inventory provenance and Checkmk rule defaults. Actual current
+CI and clean-site evidence belongs to the exact commit being installed.
+Vendor-specific live Windows validation, incident behavior on a production
+provider and distributed monitoring must be assessed in the target environment.
+This implementation does not deploy or modify production DNS.
+
+There is no full DNSSEC chain-validation engine, general NSEC/NSEC3 zone
+enumerator, Certificate Transparency ingestion, brute-force discovery,
+provider-API client, Windows DNS Audit Event Log ingestion or Agent Bakery
+deployment in this package. These do not replace the required external
+baseline checks. DNS cannot universally enumerate a public zone when transfer
+is denied, and polling cannot recover every change reverted between polls.
+
+## Protocol references
+
+- [RFC 5936: DNS Zone Transfer Protocol (AXFR)](https://www.rfc-editor.org/rfc/rfc5936.html)
+- [RFC 8482: Minimal-Sized Responses to DNS ANY Queries](https://www.rfc-editor.org/info/rfc8482/)
+- [RFC 2181: Clarifications to the DNS Specification](https://www.rfc-editor.org/rfc/rfc2181.html)
+- [RFC 4035: Protocol Modifications for DNSSEC](https://www.rfc-editor.org/rfc/rfc4035.html)
+- [RFC 4470: Minimally Covering NSEC Records](https://www.rfc-editor.org/rfc/rfc4470.html)
+- [IANA root-server identities and addresses](https://www.iana.org/domains/root/servers), pinned from the published set verified on 2026-12-08.
 
 <!-- code-derived-reference:start -->
 ## Code-derived operational reference
@@ -138,7 +433,7 @@ This section is generated from the canonical manifest and current source tree. E
 ### Installation
 
 - Canonical package: `dns_zone_monitor` version `1.0.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
-- Canonical manifest: `dns_zone_monitor/src/info`; it declares 6 packaged files.
+- Canonical manifest: `dns_zone_monitor/src/info`; it declares 10 packaged files.
 - No committed MKP artifact is present; build and validate the package from `src/` before installation.
 - No committed checksum file is present; do not distribute an unverified locally built artifact.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
@@ -148,7 +443,7 @@ This section is generated from the canonical manifest and current source tree. E
 - **Agent-based checks:** `src/dns_zone_monitor/agent_based/dns_zone_monitor.py`.
 - **Server-side calls:** `src/dns_zone_monitor/server_side_calls/special_agent.py`.
 - **Rulesets:** `src/dns_zone_monitor/rulesets/special_agent.py`.
-- **Executables:** `src/dns_zone_monitor/libexec/agent_dns_zone_monitor`.
+- **Executables:** `src/dns_zone_monitor/libexec/agent_dns_zone_monitor`, `src/dns_zone_monitor/libexec/dns_zone_core.py`, `src/dns_zone_monitor/libexec/dns_zone_delegation.py`, `src/dns_zone_monitor/libexec/dns_zone_external.py`, `src/dns_zone_monitor/libexec/dns_zone_probe.py`.
 - **Check manuals:** `src/dns_zone_monitor/checkman/dns_zone_monitor`.
 - **Other packaged source:** `src/dns_zone_monitor/deployment/Export-DnsZoneMonitor.ps1`.
 - Registered special-agent names: `dns_zone_monitor`.
@@ -156,7 +451,7 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Validation
 
-- Package-specific tests: `tests/test_dns_zone_monitor_check.py`, `tests/test_dns_zone_monitor_core.py`.
+- Package-specific tests: `tests/test_dns_zone_delegation.py`, `tests/test_dns_zone_external.py`, `tests/test_dns_zone_external_wire.py`, `tests/test_dns_zone_monitor_check.py`, `tests/test_dns_zone_monitor_core.py`, `tests/test_dns_zone_probe.py`, `tests/test_dns_zone_rules.py`.
 - Any behavior change must update or add focused tests before the generated documentation is refreshed.
 
 ### Security

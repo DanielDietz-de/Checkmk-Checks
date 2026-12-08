@@ -8,11 +8,10 @@ import time
 import pytest
 
 import dns.zone as dns_zone
-AGENT = Path(__file__).parents[1] / "src/dns_zone_monitor/libexec/agent_dns_zone_monitor"
-loader = importlib.machinery.SourceFileLoader("dns_zone_monitor_core", str(AGENT))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-module = importlib.util.module_from_spec(spec)
-loader.exec_module(module)
+import sys
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "src/dns_zone_monitor/libexec"))
+import dns_zone_core as module
 
 ZONE = "example.test."
 BASE = """$ORIGIN example.test.
@@ -70,7 +69,7 @@ def test_approval_and_history(tmp_path):
 
 def test_failed_source_preserves_state(tmp_path, monkeypatch):
     root = module.private_dir(tmp_path / "state")
-    config = module.validate_config({"zones": [{"zone": ZONE, "sources": ["axfr:192.0.2.1", "axfr:192.0.2.2"]}]})[0]
+    config = module.validate_config({"zones": [{"zone": ZONE, "mode": "zone", "sources": ["axfr:192.0.2.1", "axfr:192.0.2.2"]}]})[0]
     monkeypatch.setattr(module, "collect", lambda *args: snap())
     assert module.poll(root, "host", config, time.monotonic() + 5)["ok"]
     before = json.loads(next(root.glob("*.json")).read_bytes())
@@ -92,7 +91,7 @@ def test_bounds_and_file_security(tmp_path):
     with pytest.raises(ValueError):
         module.validate_config({"zones": [{"zone": ZONE, "sources": ["file:../../etc/passwd"]}]})
     with pytest.raises(ValueError):
-        module.validate_config({"zones": [{"zone": ZONE, "sources": []}]})
+        module.validate_config({"zones": [{"zone": ZONE, "mode": "zone", "sources": []}]})
     root = module.private_dir(tmp_path / "state")
     imports = module.private_dir(root / "imports")
     export = imports / "sample.zone"

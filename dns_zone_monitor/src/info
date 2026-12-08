@@ -1,10 +1,16 @@
 {'author': 'Daniel Dietz',
- 'description': 'Monitors complete DNS zones, detects and retains RRset changes against explicit approved snapshots, compares authoritative sources and optionally validates DNS answers.',
+ 'description': 'Provider-independent external DNS monitoring against an approved local baseline, with direct '
+                'authoritative probes, parent NS/DS/glue monitoring, independent optional AXFR, explicit coverage and '
+                'persistent change evidence.',
  'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/dns_zone_monitor',
  'files': {'cmk_addons_plugins': ['dns_zone_monitor/agent_based/dns_zone_monitor.py',
                                   'dns_zone_monitor/checkman/dns_zone_monitor',
-                                  'dns_zone_monitor/libexec/agent_dns_zone_monitor',
                                   'dns_zone_monitor/deployment/Export-DnsZoneMonitor.ps1',
+                                  'dns_zone_monitor/libexec/agent_dns_zone_monitor',
+                                  'dns_zone_monitor/libexec/dns_zone_core.py',
+                                  'dns_zone_monitor/libexec/dns_zone_delegation.py',
+                                  'dns_zone_monitor/libexec/dns_zone_external.py',
+                                  'dns_zone_monitor/libexec/dns_zone_probe.py',
                                   'dns_zone_monitor/rulesets/special_agent.py',
                                   'dns_zone_monitor/server_side_calls/special_agent.py']},
  'name': 'dns_zone_monitor',
