@@ -222,3 +222,31 @@ def test_partial_approved_inventory_has_distinct_provenance(check):
     data["inventory_source"] = "approved_partial_baseline"
     entry = next(check.inventory_dns_zone_monitor(section(check, data)))
     assert entry.inventory_columns["source"] == "approved_partial_baseline"
+
+
+def test_combined_large_reference_and_candidate_compacted_before_parser(check):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "src/dns_zone_monitor/libexec"))
+    import dns_zone_core as core
+    data = payload()
+    # Both inventories are individually below the 16 MiB snapshot cap,
+    # but their combined JSON would exceed the parser's 20 MiB line cap.
+    rows = [[f"r{i}.example.test.", "TXT", 300, "ab" * 30000, "x" * 60000]
+            for i in range(100)]
+    data["records"] = rows
+    data["candidate"] = {"hash": "b" * 64, "ui_token": "c" * 64,
+                         "records": rows, "completeness": "complete",
+                         "provenance": "complete-census:test", "staged_at": time.time()}
+    data["baseline"]["details"] = ["Setup approval code: " + "c" * 64]
+    data["integrity"].update(state=2, summary="Proven DNS manipulation")
+    assert len(core.encoded(rows)) < core.MAX_INPUT
+    assert check.MAX_LINE < len(core.encoded(data)) < check.MAX_SECTION
+    emitted = core.emission(data, check.MAX_SECTION)
+    assert len(emitted) <= check.MAX_LINE
+    parsed = check.parse_dns_zone_monitor([[emitted.decode()]])
+    result = next(check.check_dns_zone_monitor("example.test. Integrity", parsed))
+    assert result.state == FakeState.CRIT
+    assert parsed["example.test."]["inventory_source"] == "none"
+    assert parsed["example.test."].get("candidate") is None
+    assert not any("Setup approval code:" in line for line in parsed["example.test."]["baseline"]["details"])

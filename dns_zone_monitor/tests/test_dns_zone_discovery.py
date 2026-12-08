@@ -372,7 +372,96 @@ def test_ct_fixed_https_endpoint_no_redirect_and_in_zone_names(monkeypatch, http
         def close(self):
             pass
     monkeypatch.setattr(discovery.http.client, "HTTPSConnection", FakeConnection)
-    names, ok = discovery.ct_names(ZONE, time.monotonic()+3)
+    names, ok = discovery._ct_names_worker(ZONE, time.monotonic()+3)
     assert names == expected
     assert len(calls) == 1
     assert ok == bool(expected)
+
+
+def test_partial_reapproval_retains_unreviewed_axfr_finding(tmp_path, monkeypatch):
+    root = core.private_dir(tmp_path / "state")
+    network(monkeypatch)
+    first = core.poll(root, "monitor", settings())
+    core.poll(root, "monitor", settings(baseline_approval=first["candidate"]["ui_token"], allow_partial_baseline=True))
+    unknown = BASE + 'unlisted-host IN TXT "unreviewed"\n'
+    network(monkeypatch, text=unknown)
+    monkeypatch.setattr(core, "collect", lambda *a: snap(unknown))
+    found = core.poll(root, "monitor", settings())
+    assert found["integrity"]["state"] == 2
+    assert any(c["owner"] == "unlisted-host.example.test."
+               for c in stored(root)["snapshot_findings"]["axfr:192.0.2.53"]["changes"])
+    # AXFR disappears and the undiscovered name is absent from the new candidate.
+    network(monkeypatch, text=unknown)
+    staged = core.poll(root, "monitor", settings(discovery_request="refresh-without-axfr"))
+    assert staged["candidate"]["completeness"] == "partial"
+    assert not any(r[0] == "unlisted-host.example.test." for r in staged["candidate"]["records"])
+    accepted = core.poll(root, "monitor", settings(discovery_request="refresh-without-axfr",
+        baseline_approval=staged["candidate"]["ui_token"], allow_partial_baseline=True))
+    assert accepted["integrity"]["state"] == accepted["changes"]["state"] == 2
+    assert "unlisted-host.example.test." in " ".join(accepted["changes"]["details"])
+    # A later complete snapshot proves the unreviewed RRset disappeared.
+    network(monkeypatch)
+    monkeypatch.setattr(core, "collect", lambda *a: snap())
+    recovered = core.poll(root, "monitor", settings(discovery_request="refresh-without-axfr"))
+    assert recovered["integrity"]["state"] == 0
+
+
+def test_partial_reapproval_clears_exact_reviewed_value_but_not_other_evidence(tmp_path, monkeypatch):
+    root = core.private_dir(tmp_path / "state")
+    network(monkeypatch)
+    first = core.poll(root, "monitor", settings())
+    core.poll(root, "monitor", settings(baseline_approval=first["candidate"]["ui_token"], allow_partial_baseline=True))
+    modified = BASE.replace("192.0.2.80", "192.0.2.81")
+    network(monkeypatch, text=modified)
+    staged = core.poll(root, "monitor", settings(discovery_request="review-www"))
+    assert staged["integrity"]["state"] == 2
+    accepted = core.poll(root, "monitor", settings(discovery_request="review-www",
+        baseline_approval=staged["candidate"]["ui_token"], allow_partial_baseline=True))
+    assert accepted["integrity"]["state"] == 0
+
+
+def test_partial_approval_preserves_unreviewable_overflow(tmp_path, monkeypatch):
+    root = core.private_dir(tmp_path / "state")
+    network(monkeypatch)
+    first = core.poll(root, "monitor", settings())
+    core.poll(root, "monitor", settings(baseline_approval=first["candidate"]["ui_token"], allow_partial_baseline=True))
+    with core.locked_state(root, "monitor", ZONE) as (path, state):
+        state["probe_overflow"] = {"state": 2, "summary": "Unreviewable direct findings", "at": int(time.time())}
+        state["census_overflow"] = {"state": 2, "summary": "Unreviewable census findings", "at": int(time.time())}
+        staged = core.put_candidate(state, dict(snap(), completeness="partial", provenance="test"), int(time.time()))
+        core.approve_locked(state, staged["hash"], 300, int(time.time()), allow_partial=True, ui_token=staged["ui_token"])
+        core.write_state(path, state)
+    result = core.poll(root, "monitor", settings())
+    assert result["integrity"]["state"] == 2
+    assert stored(root)["probe_overflow"]["requires_complete_reference"]
+    assert stored(root)["census_overflow"]["state"] == 2
+
+
+def test_ct_process_deadline_covers_stalled_resolution_or_headers(tmp_path, monkeypatch):
+    # A real child deliberately stalls before producing a response; a socket
+    # timeout would be irrelevant here. It must be killed, not left running.
+    worker = tmp_path / "stall.py"
+    marker = tmp_path / "completed"
+    worker.write_text("import time\nfrom pathlib import Path\ntime.sleep(1)\nPath(" +
+                      repr(str(marker)) + ").write_text('not killed')\n")
+    monkeypatch.setattr(discovery, "__file__", str(worker))
+    start = time.monotonic()
+    assert discovery.ct_names(ZONE, start + 0.15) == ([], False)
+    assert time.monotonic() - start < 0.8
+    time.sleep(1.05)
+    assert not marker.exists()
+
+
+def test_ct_process_fixed_argv_and_validates_worker_result(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        assert argv[0] == sys.executable
+        assert argv[2:4] == ["--ct-worker", ZONE]
+        assert 0 < kwargs["timeout"] <= 3
+        assert "shell" not in kwargs
+        return SimpleNamespace(stdout=b'[["www.example.test."], true]')
+    monkeypatch.setattr(discovery.subprocess, "run", run)
+    assert discovery.ct_names(ZONE, time.monotonic() + 3) == (["www.example.test."], True)
+    assert len(calls) == 1

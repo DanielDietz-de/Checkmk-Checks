@@ -166,6 +166,7 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
             "at": now, "state": 2,
             "summary": f"{probe['overflow_changed_count']} proven DNS differences exceeded transport-result detail limits",
             "samples": probe.get("overflow_changes", [])[:core.MAX_DETAIL],
+            "requires_complete_reference": state.get("probe_overflow", {}).get("requires_complete_reference", False),
         }
         live_levels.append(2)
     matches = set()
@@ -191,7 +192,8 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
         if ((key not in pending and len(pending) >= MAX_PENDING) or
                 pending_bytes - previous_bytes + new_bytes > MAX_EVIDENCE_BYTES):
             state["probe_overflow"] = {"at": now, "state": max(level, state.get("probe_overflow", {}).get("state", 0)),
-                                       "summary": "Some unresolved DNS differences exceed the retained evidence bound"}
+                                       "summary": "Some unresolved DNS differences exceed the retained evidence bound",
+                                       "requires_complete_reference": state.get("probe_overflow", {}).get("requires_complete_reference", False)}
             continue
         if previous is None or previous["change"] != change:
             core.history_event(state, {"at": now, "event": "query-change", **value})
@@ -210,7 +212,8 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
             item["hash"] = core.digest(remaining)
             if not remaining and not item.get("overflow"):
                 state["snapshot_findings"].pop(source)
-    if probe["complete"] and probe["expected"] and not any(live_levels):
+    if (probe["complete"] and probe["expected"] and not any(live_levels)
+            and not state.get("probe_overflow", {}).get("requires_complete_reference")):
         state.pop("probe_overflow", None)
     levels = [core.severity(item["change"], config) for item in pending.values()] + live_levels
     details = []

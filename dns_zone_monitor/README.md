@@ -217,8 +217,9 @@ learned from MX/NS/SRV/CNAME/SOA and similar records. DNSSEC NSEC links can
 supply bounded additional name/type hints. With explicit opt-in, crt.sh
 Certificate Transparency results provide name hints only: certificate
 presence does not prove DNS data exists. The HTTPS request uses a fixed
-endpoint, TLS validation, no redirect, bounded response and a separate
-small timeout. Failed hint sources never disable baseline verification.
+endpoint, TLS validation, no redirect and bounded response. An isolated
+worker process enforces a three-second overall deadline, including DNS
+resolution, connection, TLS, headers and body. Failed hint sources never disable baseline verification.
 
 The candidate includes only positive RRsets with agreeing usable authoritative
 answers, and requires at least usable apex SOA and NS. Missing endpoints,
@@ -243,7 +244,10 @@ silently shrink coverage. A complete approved reference cannot be replaced
 by partial discovery. When complete live snapshots become available later,
 records outside a partial reference are unreviewed, not proven additions
 since its creation; they remain visible as differences until an explicitly
-approved complete reference replaces it.
+approved complete reference replaces it. Approving a refreshed partial
+reference resolves only reviewed RRsets with matching evidence; findings
+for unreviewed names/types and unreviewable overflow evidence remain active
+until conclusive evidence or complete-reference approval resolves them.
 
 ## Establish a trusted local DNS reference
 
@@ -453,7 +457,8 @@ change hashes, a visible status and bounded samples; it cannot conceal a
 proven critical change. A state-write failure reports Collection CRIT while
 preserving the DNS check results already obtained. Back up the private
 directory for recovery and longer history. Aggregate special-agent output is
-allocated at most 32 MiB per invocation. If inventory would exceed its zone's
+allocated at most 32 MiB per invocation and 20 MiB per zone line, including
+combined approved-reference and candidate inventory. If inventory would exceed its zone's
 share, the collector suppresses that inventory, reports the limit, and keeps
 independent check statuses. Confirmed alarms are never replaced with an empty
 successful zone. Oversized or corrupt data is never accepted

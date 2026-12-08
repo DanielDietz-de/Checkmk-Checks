@@ -35,6 +35,8 @@ import dns.zone
 MAX_RECORDS = 20000
 MAX_INPUT = 16 * 1024 * 1024
 MAX_STATE = 96 * 1024 * 1024
+# Keep in sync with the agent section parser's MAX_LINE.
+MAX_SECTION_LINE = 20 * 1024 * 1024
 MAX_HISTORY = 30
 MAX_DETAIL = 25
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
@@ -536,6 +538,65 @@ def stage_baseline(root, host, zone, file_id):
             "provenance": current["provenance"], "ui_token": candidate["ui_token"]}
 
 
+def retain_partial_findings(state, previous, current):
+    """Retain unresolved evidence not conclusively covered by the reviewed candidate.
+
+    A partial candidate approves its positive RRsets and the explicit removal of
+    previously monitored RRsets, not arbitrary absent owner/type pairs. Rebase
+    retained findings to the new reference only where that reference has scope.
+    Overflow details are not fully reviewable, so retain their critical marker.
+    """
+    def groups(snapshot):
+        result = {}
+        for owner, kind, ttl, wire, display in (snapshot or {}).get("records", []):
+            result.setdefault((owner, kind), []).append([ttl, wire, display])
+        return result
+
+    old, new = groups(previous), groups(current)
+    reviewed = old.keys() | new.keys()
+
+    def retain(change):
+        key = (change["owner"], change["type"])
+        if key not in reviewed:
+            return dict(change)
+        expected = new.get(key, [])
+        after_types = change.get("after_types")
+        if after_types and set(after_types) != {key[1]}:
+            # An alias substitution is reviewed only if the alias itself is
+            # included in the candidate and the original RRset was removed.
+            if not expected and len(after_types) == 1:
+                alias_key = (key[0], after_types[0])
+                if alias_key in new and change["after"] == new[alias_key]:
+                    return None
+            return dict(change, before=expected, before_types=[key[1]] if expected else [])
+        if expected == change["after"]:
+            return None
+        return dict(change, before=expected)
+
+    probes = state.get("probe_findings", {})
+    for key, finding in list(probes.items()):
+        changed = retain(finding["change"])
+        if changed is None:
+            probes.pop(key)
+        else:
+            probes[key] = dict(finding, change=changed)
+    state["probe_findings"] = probes
+
+    snapshots = state.get("snapshot_findings", {})
+    for source, item in list(snapshots.items()):
+        changes = [kept for change in item["changes"] if (kept := retain(change)) is not None]
+        count = item.get("total_count", len(item["changes"])) - (len(item["changes"]) - len(changes))
+        if not changes and not item.get("overflow"):
+            snapshots.pop(source)
+        else:
+            snapshots[source] = dict(item, changes=changes, total_count=count, hash=digest(changes))
+    state["snapshot_findings"] = snapshots
+    if state.get("probe_overflow"):
+        # A new partial scope cannot prove that all omitted historical
+        # findings were reviewed, even if its own direct pass is complete.
+        state["probe_overflow"]["requires_complete_reference"] = True
+
+
 def approve_locked(state, expected, max_age, now, *, allow_partial=False, ui_token=None):
     """Commit exactly the reviewed candidate under the existing state lock."""
     candidate = state.get("approval_candidate")
@@ -571,10 +632,13 @@ def approve_locked(state, expected, max_age, now, *, allow_partial=False, ui_tok
     if current.get("ui_token"):
         state["baseline_ui_consumed"] = current["ui_token"]
     state.pop("approval_candidate", None)
-    state["probe_findings"] = {}
-    state.pop("probe_overflow", None)
-    state.pop("census_overflow", None)
-    state["snapshot_findings"] = {}
+    if completeness == "partial":
+        retain_partial_findings(state, previous, current)
+    else:
+        state["probe_findings"] = {}
+        state.pop("probe_overflow", None)
+        state.pop("census_overflow", None)
+        state["snapshot_findings"] = {}
     state.pop("probe_signature", None)
     history_event(state, {"at": now, "event": "approval", "from": previous["hash"] if previous else None,
                           "to": expected, "provenance": state["approved"]["provenance"],
@@ -661,6 +725,9 @@ def apply_setup_delegation(state, config, now):
 
 def emission(result, limit):
     """Bound inventory output without concealing independently proven alarms."""
+    # The aggregate invocation budget can exceed a single parser line,
+    # especially when two independently valid snapshots are included.
+    limit = min(limit, MAX_SECTION_LINE)
     data = encoded(result)
     if len(data) <= limit:
         return data

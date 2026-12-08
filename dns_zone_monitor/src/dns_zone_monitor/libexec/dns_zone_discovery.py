@@ -7,6 +7,9 @@ No third-party service is required; CT is explicitly opt-in.
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import http.client
 import json
+from pathlib import Path
+import subprocess
+import sys
 import time
 from urllib.parse import urlencode
 
@@ -47,8 +50,8 @@ def within(value, origin):
     return None
 
 
-def ct_names(zone, deadline):
-    """Use a fixed HTTPS endpoint; bound response and never follow redirects."""
+def _ct_names_worker(zone, deadline):
+    """Worker-only HTTPS operation; the parent bounds the entire process."""
     origin = dns.name.from_text(zone)
     remaining = min(3.0, deadline - time.monotonic())
     if remaining <= 0:
@@ -94,6 +97,38 @@ def ct_names(zone, deadline):
         return [], False
     finally:
         conn.close()
+
+
+def ct_names(zone, deadline):
+    """Bound DNS resolution, TCP/TLS, headers and body with a killable worker.
+
+    A socket timeout alone is not an overall deadline. The worker is an
+    installed local Python module, invoked with fixed argv and no shell;
+    it emits only a bounded JSON list of canonical names.
+    """
+    remaining = min(3.0, deadline - time.monotonic())
+    if remaining <= 0:
+        return [], False
+    try:
+        # subprocess.run kills and reaps the child on TimeoutExpired.
+        process = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--ct-worker",
+             core.zone_name(zone), str(remaining)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=remaining, check=True,
+        )
+        if time.monotonic() > deadline or len(process.stdout) > MAX_CT_BYTES:
+            return [], False
+        names, complete = json.loads(process.stdout)
+        if not isinstance(names, list) or type(complete) is not bool or len(names) > MAX_NAMES:
+            return [], False
+        origin = dns.name.from_text(zone)
+        if any(within(name, origin) != name or "*" in name for name in names):
+            return [], False
+        return names, complete
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError, dns.exception.DNSException):
+        return [], False
+
 
 
 def nsec_hints(zone, server, deadline, timeout, limit):
@@ -329,3 +364,15 @@ def discover_records(zone, servers, config, seed_records=()):
         return None, summary
     return {"hash": core.digest(values), "records": values, "completeness": "partial",
             "provenance": "authoritative-discovery", "discovery": summary}, summary
+
+
+if __name__ == "__main__":
+    # Private bounded subprocess entry point; no external command or URL
+    # is accepted. A parent-side deadline covers even a stalled resolver.
+    if len(sys.argv) != 4 or sys.argv[1] != "--ct-worker":
+        raise SystemExit(2)
+    duration = float(sys.argv[3])
+    if not 0 < duration <= 3:
+        raise SystemExit(2)
+    zone = core.zone_name(sys.argv[2])
+    print(json.dumps(_ct_names_worker(zone, time.monotonic() + duration), ensure_ascii=True))
