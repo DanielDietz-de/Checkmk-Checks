@@ -64,10 +64,11 @@ change, use artifacts from that pull request's successful repository validation
 workflow. Generated release artifacts are published by the existing release
 pipeline; source files alone do not constitute a validated release.
 
-On the Checkmk server, verify the downloaded checksum. For the current package:
+On the Checkmk server, verify the downloaded checksum. Replace `VERSION` with
+the version from the downloaded package's file name:
 
 ```bash
-sha256sum --check dns_zone_monitor-1.0.0.mkp.sha256
+sha256sum --check dns_zone_monitor-VERSION.mkp.sha256
 ```
 
 Install and enable the MKP through Checkmk Setup or the supported `mkp`
