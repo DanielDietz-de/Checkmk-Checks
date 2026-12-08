@@ -340,3 +340,147 @@ def test_census_source_churn_keeps_a_bounded_critical_marker(monkeypatch):
     assert state["census_overflow"]["state"] == 2
     result = external.aggregate_changes(state, config(), {"state": 0, "details": []}, expected)
     assert result["state"] == 2
+
+
+def install_census_network(monkeypatch, snapshots):
+    """Provide independently mutable complete snapshots and authoritative probes."""
+    install_network(monkeypatch)
+
+    def collect(source, *args, **kwargs):
+        if source not in snapshots:
+            raise dns.exception.DNSException("AXFR refused")
+        return snapshots[source]
+
+    monkeypatch.setattr(core, "collect", collect)
+
+
+@pytest.mark.parametrize(("updated", "integrity_level"), [
+    (BASE.replace("1 3600", "2 3600"), 0),
+    (BASE + 'new IN TXT "unapproved"\n', 2),
+])
+def test_complete_census_replication_obeys_grace_and_recovers(tmp_path, monkeypatch, updated, integrity_level):
+    root = seed(tmp_path)
+    clock = [1000]
+    monkeypatch.setattr(external.time, "time", lambda: clock[0])
+    snapshots = {"axfr:192.0.2.53": snap(), "axfr:192.0.2.54": snap(updated)}
+    install_census_network(monkeypatch, snapshots)
+    settings = config(query_servers=["192.0.2.53", "192.0.2.54"], replication_grace=30)
+
+    first = core.poll(root, "monitor", settings)
+    assert first["coverage"]["full_zone"]
+    assert first["replication"]["state"] == 1
+    assert first["integrity"]["state"] == integrity_level
+    assert stored(root)["census_mismatch_since"] == 1000
+    assert any("axfr:192.0.2.54" in detail for detail in first["replication"]["details"])
+
+    clock[0] = 1029
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 1
+    clock[0] = 1030
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 2
+
+    clock[0] = 1031
+    snapshots["axfr:192.0.2.54"] = snap()
+    recovered = core.poll(root, "monitor", settings)
+    assert recovered["replication"]["state"] == 0
+    assert recovered["integrity"]["state"] == 0
+    assert "census_mismatch_since" not in stored(root)
+
+    clock[0] = 1032
+    snapshots["axfr:192.0.2.54"] = snap(updated)
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 1
+    assert stored(root)["census_mismatch_since"] == 1032
+
+
+def test_partial_census_requires_proof_to_start_and_full_agreement_to_reset_grace(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    clock = [1000]
+    monkeypatch.setattr(external.time, "time", lambda: clock[0])
+    snapshots = {"axfr:192.0.2.53": snap()}
+    install_census_network(monkeypatch, snapshots)
+    settings = config(query_servers=["192.0.2.53", "192.0.2.54", "192.0.2.55"], replication_grace=30)
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 0
+    assert "census_mismatch_since" not in stored(root)
+
+    clock[0] = 1020
+    snapshots["axfr:192.0.2.54"] = snap(BASE.replace("1 3600", "2 3600"))
+    partial = core.poll(root, "monitor", settings)
+    assert not partial["coverage"]["full_zone"]
+    assert partial["replication"]["state"] == 1
+    assert stored(root)["census_mismatch_since"] == 1020
+
+    # Agreement of the two responders cannot resolve the missing third server.
+    clock[0] = 1050
+    snapshots["axfr:192.0.2.54"] = snap()
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 3
+    assert stored(root)["census_mismatch_since"] == 1020
+
+    clock[0] = 1051
+    snapshots["axfr:192.0.2.54"] = snap(BASE.replace("1 3600", "2 3600"))
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 2
+    clock[0] = 1052
+    snapshots.clear()
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 3
+    assert stored(root)["census_mismatch_since"] == 1020
+
+    clock[0] = 1053
+    snapshots.update({f"axfr:192.0.2.{suffix}": snap() for suffix in (53, 54, 55)})
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 0
+    assert "census_mismatch_since" not in stored(root)
+
+
+def test_new_census_grace_cannot_downgrade_expired_direct_replication(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    clock = [1000]
+    monkeypatch.setattr(external.time, "time", lambda: clock[0])
+    snapshots = {}
+    install_census_network(monkeypatch, snapshots)
+    changed = snap(BASE.replace("192.0.2.80", "192.0.2.81"))
+    changed_a = [row for row in changed["records"] if row[0] == "www.example.test."]
+
+    def probe(zone, records, servers, **kwargs):
+        result = fake_probe(records, servers)
+        for observation in result["observations"]:
+            if observation["server"] == "192.0.2.54" and observation["owner"] == "www.example.test.":
+                observation["after"] = changed_a
+                observation["outcome"] = "changed"
+        return result
+
+    monkeypatch.setattr(external, "probe_baseline", probe)
+    settings = config(query_servers=["192.0.2.53", "192.0.2.54"], replication_grace=30)
+    assert core.poll(root, "monitor", settings)["replication"]["state"] == 1
+
+    clock[0] = 1030
+    snapshots.update({"axfr:192.0.2.53": snap(), "axfr:192.0.2.54": snap(BASE.replace("1 3600", "2 3600"))})
+    result = core.poll(root, "monitor", settings)
+    assert result["replication"]["state"] == 2
+    assert result["integrity"]["state"] == 2
+    assert stored(root)["query_mismatch_since"] == 1000
+    assert stored(root)["census_mismatch_since"] == 1030
+
+
+def test_census_grace_keeps_partial_query_unknown_and_differing_sources(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    snapshots = {"axfr:192.0.2.53": snap(), "axfr:192.0.2.54": snap(BASE.replace("1 3600", "2 3600"))}
+    install_census_network(monkeypatch, snapshots)
+    monkeypatch.setattr(external, "probe_baseline", lambda zone, records, servers, **kwargs:
+                        fake_probe(records, servers, failed=True))
+    result = core.poll(root, "monitor", config(query_servers=["192.0.2.53", "192.0.2.54"]))
+    assert result["replication"]["state"] == 3
+    assert "snapshots disagree" in result["replication"]["summary"]
+    assert any("axfr:192.0.2.53" in detail for detail in result["replication"]["details"])
+    assert any("axfr:192.0.2.54" in detail for detail in result["replication"]["details"])
+
+
+def test_file_snapshot_cannot_create_public_replication_disagreement(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    snapshots = {
+        "axfr:192.0.2.53": snap(), "axfr:192.0.2.54": snap(),
+        "file:historical": snap(BASE.replace("1 3600", "2 3600")),
+    }
+    install_census_network(monkeypatch, snapshots)
+    result = core.poll(root, "monitor", config(query_servers=["192.0.2.53", "192.0.2.54"],
+                                             sources=list(snapshots)))
+    assert result["coverage"]["full_zone"]
+    assert result["collection"]["state"] == 1
+    assert result["replication"]["state"] == 0
+    assert "census_mismatch_since" not in stored(root)

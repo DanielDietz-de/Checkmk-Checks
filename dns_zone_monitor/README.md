@@ -106,7 +106,7 @@ zone.
 | State for detected DNS content changes | CRIT for external monitoring. WARN is selectable. |
 | Protected owner patterns | Changes always CRIT; protection takes precedence over muting. |
 | Muted owner patterns / RR types | Keep changes in the history while suppressing content alerts for those patterns/types. |
-| Replication grace | 300 seconds; direct-answer inconsistency is WARN during grace and CRIT afterwards. |
+| Replication grace | 300 seconds; direct-answer or complete-AXFR disagreement is WARN during grace and CRIT afterwards. Incomplete follow-up collection retains the timer; full agreement clears it. |
 | Maximum export age | 900 seconds for live file imports; range 1–86,400. Does not expire an approved reference. |
 | Maximum authoritative queries per zone | 20,000; range 1–200,000 in external mode. The budget counts RRset/server pairs. |
 | Timeout per DNS query | 2 seconds; range 0.2–10. |

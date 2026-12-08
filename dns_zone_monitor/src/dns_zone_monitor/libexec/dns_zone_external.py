@@ -250,6 +250,27 @@ def probe_replication(state: dict, probe: dict, config: dict, now: int) -> dict:
     return status(0, "All queried authoritative endpoints agree on known RRsets")
 
 
+def census_replication(state: dict, census: dict, complete: bool, config: dict, now: int) -> dict | None:
+    """Apply grace to observed AXFR disagreement; partial agreement cannot clear it."""
+    public = {source: snapshot["hash"] for source, snapshot in census.items()
+              if source.startswith("axfr:")}
+    if len(set(public.values())) > 1:
+        # Keep a separate clock: unavailable transfers are not disagreement, and
+        # agreeing known RRsets cannot resolve differences at unknown owner names.
+        since = state.setdefault("census_mismatch_since", now)
+        level = 1 if now - since < config["replication_grace"] else 2
+        details = [f"{source}: SHA-256 {identity}" for source, identity in sorted(public.items())]
+        if not complete:
+            details.append("Some authoritative endpoints have no complete live snapshot")
+        return status(level, "Complete authoritative zone snapshots disagree", details)
+    if complete:
+        state.pop("census_mismatch_since", None)
+    elif "census_mismatch_since" in state:
+        return status(3, "Earlier full-zone replication disagreement cannot be completely rechecked",
+                      ["Incomplete AXFR collection preserves the original disagreement timer"])
+    return None
+
+
 def collect_census(root, config: dict, servers: list[str]) -> tuple[dict, list[str], list[str]]:
     """Use a separate budget after direct checks; exports are not public evidence."""
     explicit = config["sources"]
@@ -435,9 +456,11 @@ def poll_external(root, host: str, config: dict) -> dict:
             integrity = status(changes["state"], changes["summary"], changes["details"])
             if not coverage_complete and integrity["state"] != 2:
                 integrity = status(3, "Baseline integrity only partially checked", integrity["details"])
-            if full_zone and not consistent:
-                replication = status(2, "Complete authoritative zone snapshots disagree",
-                                     ["AXFR changes detected independently of known-RRset probes"])
+            census_replica = census_replication(state, census, full_zone, config, now)
+            if census_replica is not None:
+                replication = status(combine([replication["state"], census_replica["state"]]),
+                                     census_replica["summary"],
+                                     [replication["summary"]] + census_replica["details"] + replication["details"])
             core.trim_history(state)
             try:
                 core.write_state(path, state)
