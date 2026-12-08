@@ -13,7 +13,8 @@ persistent, explicitly approved local reference. Direct checks continue when
 AXFR is refused, live exports are stale, or public delegation discovery fails.
 
 The plugin uses standard DNS through `dnspython`. It does not invoke `dig`,
-use a provider API, or require access to a provider's control panel. A successful
+use a provider API, or require access to a provider's control panel. Initial
+record discovery and Setup approval work without a mandatory zone file. A successful
 AXFR adds a complete current zone inventory. Without AXFR, the plugin can verify
 known owner/type pairs and all values in those RRsets; it cannot prove that
 arbitrary new names or unqueried record types do not exist. This limitation is
@@ -33,7 +34,9 @@ evidence:
 1. **Approved DNS reference.** A complete, trusted zone export can be staged and
    approved locally, including an older known-good export. Successful public
    DNS collection is not a prerequisite. Normal polling never approves changes
-   or replaces this reference.
+   or replaces this reference. If no approved reference exists, initial discovery
+   automatically stages a candidate from a complete consistent transfer/export or
+   a clearly labelled partial discovery of authoritative answers.
 2. **Public delegation.** Standard DNS discovery follows the public hierarchy
    and obtains parent NS, DS, glue and authoritative server addresses. This has
    its own approved reference. Previously approved endpoints and explicitly
@@ -89,7 +92,8 @@ The entry point is installed at:
 Its adjacent helpers implement private state and full collection
 (`dns_zone_core.py`), external monitoring (`dns_zone_external.py`), direct
 queries (`dns_zone_probe.py`) and public delegation discovery
-(`dns_zone_delegation.py`). Check and inventory logic run in Checkmk; no
+(`dns_zone_delegation.py`), and bounded initial record discovery
+(`dns_zone_discovery.py`). Check and inventory logic run in Checkmk; no
 privileged DNS agent is required for public external monitoring.
 
 ## Configure external DNS monitoring in Setup
@@ -118,6 +122,18 @@ zone.
 | Direct-query time budget per zone | 45 seconds; range 5–300. |
 | Full-zone collection budget per zone | 8 seconds; range 1–60. Independent of direct queries. |
 
+| Automatically discover the initial reference | Enabled. Freeze a candidate; never approve it automatically. |
+| Additional discovery names and RR types | Optional; up to 128 in-zone names and 32 DNS types. Relative names are resolved inside the zone. |
+| Additional DKIM selectors | Up to 32; common selectors are also queried. |
+| Classical NSEC hints | Enabled, bounded; never treated as proof of complete or authenticated enumeration. |
+| Public CT hints (crt.sh) | Disabled by default; opt-in sends the public zone name to a third party via HTTPS. |
+| Discovery time/query budget | 45 seconds (5–120); 4,000 DNS queries (100–12,000), separate from ongoing verification. |
+| Stage/refresh candidate | Optional unique request ID, for example a change ticket. A new successful request creates a fresh frozen candidate. |
+| Trusted reference file ID | Optional private historical export; requires a new request ID. |
+| Approve reviewed baseline | Exact one-time code from Baseline service and candidate inventory; 24-hour review window. |
+| Accept PARTIAL reference coverage | Disabled by default. Explicit consent required in addition to the code; cannot downgrade a complete reference. |
+| Approve reviewed delegation | Separate exact one-time code; requires fresh complete parent discovery. |
+
 An external configuration needs an approved local reference and usable
 authoritative targets. Automatic public discovery can supply those targets;
 explicit pins remain useful during a delegation outage. All configured sources
@@ -135,7 +151,7 @@ automatic classification of DHCP registrations or Microsoft aging timestamps.
 
 The listed independent query/collection budgets apply to external mode.
 Configure the Checkmk special-agent/data-source timeout to cover discovery,
-direct checks and collection for all zones in the rule. Public discovery has
+direct checks and collection for all zones in the rule, including the additional initial or explicitly requested record-discovery budget. Public discovery has
 a separate allowance of up to 15 seconds per zone. The collector runs up to four zones concurrently; each zone uses at most eight
 DNS query workers. Distribute large or slow zones over several monitoring
 hosts. Keep total collection comfortably below the 300-second observation
@@ -143,6 +159,91 @@ freshness limit: increasing the datasource timeout alone does not make old
 observations fresh. Choose the polling interval through normal Checkmk service
 scheduling; do not set it longer than the observation-freshness policy without
 accounting for the resulting stale-data state.
+
+## First discovery and approval entirely in Checkmk Setup
+
+1. Install the MKP, create a dedicated host, and add an external-mode DNS Zone
+   Monitor rule. Configure the zone name. Enable public authority discovery
+   (default); for private DNS pin the server IPs and disable public discovery.
+2. Enable HW/SW inventory for this monitoring host and activate changes.
+   Run service discovery and an initial HW/SW inventory check. The special
+   agent first attempts a complete AXFR or configured export. If no consistent
+   complete snapshot is available, it discovers records directly over DNS.
+3. Open the **Baseline** service details and the host's **HW/SW inventory**
+   under Networking. The paths `networking.dns_zone_candidates` and
+   `networking.dns_zone_candidate_changes` show the frozen candidate and
+   differences from a previously approved reference, including old and new
+   values. Verify that every reviewed row has the same candidate hash/code
+   displayed by the Baseline service. Do not approve from a stale inventory
+   or during a provider incident without checking against trusted information.
+4. Edit the same zone rule in Setup, paste the exact **Setup approval code**
+   into **Approve reviewed baseline (one-time code)** and, only for a partial
+   reference, explicitly select **Accept PARTIAL reference coverage**. Save
+   and activate changes; the next special-agent execution applies that exact
+   candidate under the site lock and immediately verifies public answers.
+   No SSH or separate custom Web endpoint is required. The code is not a
+   credential and does not grant rule-edit permission; restrict Setup and
+   DNS inventory access to authorized operators. The approval history records
+   the source (Setup/CLI), scope, exact content hash and time.
+5. For public DNS, review `networking.dns_delegation_candidates` (parent NS,
+   DS, glue, addresses) and paste its independent **Setup delegation approval
+   code** into the delegation approval field. Activate changes. Delegation
+   approval requires a fresh complete matching observation.
+6. Re-run the checks and inventory. The approved candidate becomes the
+   reference inventory (`approved_baseline` or
+   `approved_partial_baseline`). The pending candidate disappears. Old
+   codes in saved rules cannot approve new candidates; remove the consumed
+   code fields after approval to keep the rule clear.
+
+If a complete zone export is available, stage it via Setup instead: place it
+in the site's private imports directory (see below), enter its file ID and a
+new staging request ID. Leave the existing approved baseline active. For a
+new discovery candidate after a DNS change, enter a different staging request
+ID (and clear the optional file ID for DNS discovery). Review the new candidate
+and diff, then enter its newly issued code. Requests are consumed only on
+successful staging. Candidate records are frozen until explicit restaging;
+a stale or unmatched code cannot approve a different candidate. A 24-hour
+expired code requires a new staging request. Legacy complete-zone mode keeps
+its CLI-based approval; use external mode with pinned addresses to use the
+new Setup workflow on private zones.
+
+### What record discovery can and cannot establish
+
+Without AXFR, the collector asks known owner/type combinations directly at
+the selected authoritative endpoints, without recursion. It checks the apex,
+common service names, conventional SPF/DKIM/DMARC and other mail-security
+locations, operator-supplied names/types/selectors, and in-zone targets
+learned from MX/NS/SRV/CNAME/SOA and similar records. DNSSEC NSEC links can
+supply bounded additional name/type hints. With explicit opt-in, crt.sh
+Certificate Transparency results provide name hints only: certificate
+presence does not prove DNS data exists. The HTTPS request uses a fixed
+endpoint, TLS validation, no redirect, bounded response and a separate
+small timeout. Failed hint sources never disable baseline verification.
+
+The candidate includes only positive RRsets with agreeing usable authoritative
+answers, and requires at least usable apex SOA and NS. Missing endpoints,
+query failures, omitted names, wildcard ambiguities, conflicting responses,
+discovery limits and optional hint outcomes are reported. Inferred names
+identical to a discovered wildcard are conservatively omitted unless supplied
+by the operator, already monitored or hinted by NSEC. This is not a general
+wildcard existence proof. No guessed name, certificate result or NSEC hint
+becomes a reference record without a direct DNS answer. Conflicting answers
+are excluded and reported as CRIT; partial approval is blocked until
+disagreement is resolved or a trusted complete reference is staged. A
+nonresponding endpoint permits only partial staging with explicit missing
+evidence. The candidate is always PARTIAL without a complete transfer or
+trusted complete file, even if an apparent NSEC cycle closes.
+
+A partial reference cannot establish unknown owners/types; known negative
+answers are discovery evidence, not independently monitored absent RRsets.
+It remains WARN at Baseline and at best WARN at Coverage. During a refresh
+of a partial reference, previously monitored RRsets must all be conclusively
+rechecked before a replacement is staged. A timeout or disagreement cannot
+silently shrink coverage. A complete approved reference cannot be replaced
+by partial discovery. When complete live snapshots become available later,
+records outside a partial reference are unreviewed, not proven additions
+since its creation; they remain visible as differences until an explicitly
+approved complete reference replaces it.
 
 ## Establish a trusted local DNS reference
 
@@ -193,8 +294,11 @@ AXFR refusal, provider-management outages and stale live exports.
 
 If no explicit import candidate exists, `--approve` can also approve an exact
 recent complete observation from the original collection workflow, but only
-when every requested source was successfully collected and consistent. Partial
-query results can never become a baseline.
+when every requested source was successfully collected and consistent. A staged
+partial discovery candidate can only become a partial baseline with the explicit
+`--allow-partial` CLI option or the corresponding Setup consent, and cannot
+replace a complete approved reference. Conflicting discovery evidence blocks
+partial approval.
 
 `--inspect` exports private state as JSON, including records, approvals,
 observed findings and retained history. Treat it as sensitive DNS configuration.
@@ -255,8 +359,8 @@ about missing full-zone enumeration. A changed known MX, A, TXT or other RRset
 still raises CRIT by default in that situation. Without an approved baseline,
 content status is UNKNOWN; the service cannot honestly report zero changes.
 
-Coverage is OK only when the direct pass is complete and complete public
-AXFR coverage is available for all monitored targets. Completing every known
+Coverage is OK only when the approved reference is complete, the direct pass
+is complete and complete public AXFR coverage is available for all monitored targets. Completing every known
 query without whole-zone enumeration is WARN. Budget exhaustion, unavailable
 answers or omitted targets make coverage UNKNOWN. A live local export is not
 proof that the public nameservers contain no additional names or types.
@@ -265,7 +369,9 @@ Metrics include `dns_zone_records`, `dns_zone_changed_rrsets`,
 `dns_zone_queries`, `dns_zone_checked_rrsets` and
 `dns_zone_expected_rrsets`. Enable Checkmk HW/SW inventory if desired.
 Inventory prefers the approved reference and labels rows as
-`approved_baseline` with the original approval timestamp. If no approved
+`approved_baseline` or `approved_partial_baseline` with the original approval
+timestamp. Pending candidates and their diff/delegation are separate tables,
+not approved inventory. If no approved
 reference exists, a current complete observation can be labelled
 `live_snapshot`. Direct fragments are never advertised as a complete
 inventory; old live snapshots are not relabelled as fresh.
@@ -362,8 +468,9 @@ repository.
 
 Start with Baseline, Availability and Coverage:
 
-- **No baseline:** stage a trusted export, review it and approve the exact hash.
-  Do not seed an incident baseline automatically from potentially changed DNS.
+- **No baseline:** review the automatically staged complete/partial candidate
+  or stage a trusted export. Never approve an incident baseline from potentially
+  changed DNS without independent verification.
 - **AXFR refused or stale import:** independent direct checks continue. Inspect
   Coverage to see the known-RRset and unknown-name limitations.
 - **Delegation discovery unavailable:** approved/pinned endpoints remain usable.
@@ -414,10 +521,11 @@ Vendor-specific live Windows validation, incident behavior on a production
 provider and distributed monitoring must be assessed in the target environment.
 This implementation does not deploy or modify production DNS.
 
-There is no full DNSSEC chain-validation engine, general NSEC/NSEC3 zone
-enumerator, Certificate Transparency ingestion, brute-force discovery,
-provider-API client, Windows DNS Audit Event Log ingestion or Agent Bakery
-deployment in this package. These do not replace the required external
+There is no full DNSSEC chain-validation engine, authenticated exhaustive
+NSEC/NSEC3 enumeration, brute-force name discovery, provider-API client,
+Windows DNS Audit Event Log ingestion or Agent Bakery deployment in this
+package. Classical NSEC walking and optional public CT name hints are
+best-effort discovery mechanisms, not completeness guarantees. These do not replace the required external
 baseline checks. DNS cannot universally enumerate a public zone when transfer
 is denied, and polling cannot recover every change reverted between polls.
 
@@ -437,8 +545,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `dns_zone_monitor` version `1.0.1`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
-- Canonical manifest: `dns_zone_monitor/src/info`; it declares 10 packaged files.
+- Canonical package: `dns_zone_monitor` version `1.1.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
+- Canonical manifest: `dns_zone_monitor/src/info`; it declares 11 packaged files.
 - Repository MKP artifacts present: `dns_zone_monitor-1.0.1.mkp`.
 - Checksum files present: `dns_zone_monitor-1.0.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
@@ -448,7 +556,7 @@ This section is generated from the canonical manifest and current source tree. E
 - **Agent-based checks:** `src/dns_zone_monitor/agent_based/dns_zone_monitor.py`.
 - **Server-side calls:** `src/dns_zone_monitor/server_side_calls/special_agent.py`.
 - **Rulesets:** `src/dns_zone_monitor/rulesets/special_agent.py`.
-- **Executables:** `src/dns_zone_monitor/libexec/agent_dns_zone_monitor`, `src/dns_zone_monitor/libexec/dns_zone_core.py`, `src/dns_zone_monitor/libexec/dns_zone_delegation.py`, `src/dns_zone_monitor/libexec/dns_zone_external.py`, `src/dns_zone_monitor/libexec/dns_zone_probe.py`.
+- **Executables:** `src/dns_zone_monitor/libexec/agent_dns_zone_monitor`, `src/dns_zone_monitor/libexec/dns_zone_core.py`, `src/dns_zone_monitor/libexec/dns_zone_delegation.py`, `src/dns_zone_monitor/libexec/dns_zone_discovery.py`, `src/dns_zone_monitor/libexec/dns_zone_external.py`, `src/dns_zone_monitor/libexec/dns_zone_probe.py`.
 - **Check manuals:** `src/dns_zone_monitor/checkman/dns_zone_monitor`.
 - **Other packaged source:** `src/dns_zone_monitor/deployment/Export-DnsZoneMonitor.ps1`.
 - Registered special-agent names: `dns_zone_monitor`.
@@ -456,13 +564,13 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Validation
 
-- Package-specific tests: `tests/test_dns_zone_delegation.py`, `tests/test_dns_zone_external.py`, `tests/test_dns_zone_external_wire.py`, `tests/test_dns_zone_monitor_check.py`, `tests/test_dns_zone_monitor_core.py`, `tests/test_dns_zone_probe.py`, `tests/test_dns_zone_rules.py`.
+- Package-specific tests: `tests/test_dns_zone_delegation.py`, `tests/test_dns_zone_discovery.py`, `tests/test_dns_zone_external.py`, `tests/test_dns_zone_external_wire.py`, `tests/test_dns_zone_monitor_check.py`, `tests/test_dns_zone_monitor_core.py`, `tests/test_dns_zone_probe.py`, `tests/test_dns_zone_rules.py`.
 - Any behavior change must update or add focused tests before the generated documentation is refreshed.
 
 ### Security
 
 - No Checkmk password or secret form was detected in the current package source.
-- Static analysis did not identify a supported direct remote-network client. This is not proof of network isolation; review extensionless and non-Python executables before deployment.
+- The source performs network or remote-system access. Keep timeouts bounded, validate responses, and prevent authenticated redirects or unintended environment-proxy use.
 
 ### Troubleshooting
 

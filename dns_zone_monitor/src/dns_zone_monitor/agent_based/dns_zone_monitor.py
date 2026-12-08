@@ -137,7 +137,7 @@ def _payload(data) -> None:
         for kind in KINDS:
             _status(data.get(kind.lower()), kind)
         source = data.get("inventory_source")
-        if source not in ("approved_baseline", "live_snapshot", "none"):
+        if source not in ("approved_baseline", "approved_partial_baseline", "live_snapshot", "none"):
             raise ValueError("Invalid DNS inventory source")
         if source == "none":
             if data["records"] or data.get("hash") is not None or data.get("inventory_observed_at") is not None:
@@ -146,6 +146,44 @@ def _payload(data) -> None:
             _timestamp(data.get("inventory_observed_at"), "inventory reference timestamp")
             if not isinstance(data.get("hash"), str) or not _HASH.fullmatch(data["hash"]):
                 raise ValueError("Invalid DNS inventory identity")
+        candidate = data.get("candidate")
+        if candidate is not None:
+            if not isinstance(candidate, dict) or candidate.get("completeness", "complete") not in ("complete", "partial"):
+                raise ValueError("Invalid DNS approval candidate scope")
+            _records(candidate.get("records"))
+            if not candidate["records"]:
+                raise ValueError("Empty approval candidate")
+            _timestamp(candidate.get("staged_at"), "candidate timestamp")
+            _text(candidate.get("provenance"), "candidate provenance", 4096)
+            for key in ("hash", "ui_token"):
+                if not isinstance(candidate.get(key), str) or not _HASH.fullmatch(candidate[key]):
+                    raise ValueError("Invalid DNS candidate identity")
+        delegation = data.get("delegation_candidate")
+        if delegation is not None:
+            if not isinstance(delegation, dict):
+                raise ValueError("Invalid delegation candidate")
+            for key in ("hash", "ui_token"):
+                if not isinstance(delegation.get(key), str) or not _HASH.fullmatch(delegation[key]):
+                    raise ValueError("Invalid delegation candidate identity")
+            _timestamp(delegation.get("observed_at"), "delegation candidate timestamp")
+            values = delegation.get("data")
+            if not isinstance(values, dict) or set(values) != {"ns", "ds", "glue", "addresses"}:
+                raise ValueError("Invalid delegation candidate data")
+            for field in ("ns", "ds"):
+                if not isinstance(values[field], list) or len(values[field]) > 256:
+                    raise ValueError("Invalid delegation candidate values")
+                for value in values[field]:
+                    _text(value, "delegation value", 4096)
+            for field in ("glue", "addresses"):
+                mapping = values[field]
+                if not isinstance(mapping, dict) or len(mapping) > 256:
+                    raise ValueError("Invalid delegation candidate address map")
+                for name, addresses in mapping.items():
+                    _name(name, "delegation name")
+                    if not isinstance(addresses, list) or len(addresses) > 256:
+                        raise ValueError("Invalid delegation candidate addresses")
+                    for address in addresses:
+                        _text(address, "delegation address", 128)
     else:
         if not isinstance(data.get("hash"), str) or not _HASH.fullmatch(data["hash"]):
             raise ValueError("Invalid DNS snapshot identity")
@@ -225,6 +263,9 @@ def check_dns_zone_monitor(item, section):
         if status["checked"] < status["expected"] and level in (0, 1):
             level = 3
             summary += "; direct checks are incomplete"
+        elif data.get("inventory_source") == "approved_partial_baseline" and level == 0:
+            level = 1
+            summary += "; approved reference is partial"
         elif not status["full_zone"] and level == 0:
             level = 1
             summary += "; unknown DNS names cannot be excluded"
@@ -239,7 +280,7 @@ def check_dns_zone_monitor(item, section):
     elif kind == "Coverage":
         yield Metric("dns_zone_checked_rrsets", status["checked"])
         yield Metric("dns_zone_expected_rrsets", status["expected"])
-    elif kind == "Baseline" and data.get("inventory_source") == "approved_baseline":
+    elif kind == "Baseline" and data.get("inventory_source") in ("approved_baseline", "approved_partial_baseline"):
         yield Metric("dns_zone_records", len(data["records"]))
 
 
@@ -249,6 +290,56 @@ def inventory_dns_zone_monitor(section):
         if not data.get("ok") or not _fresh(data.get("observed_at")):
             continue
         if _modern(data):
+            candidate = data.get("candidate")
+            if candidate:
+                for owner, kind, ttl, wire, display in candidate["records"]:
+                    yield TableRow(
+                        path=["networking", "dns_zone_candidates"],
+                        key_columns={"zone": zone, "owner": owner, "type": kind, "rdata_wire": wire},
+                        inventory_columns={"ttl": ttl, "rdata": _safe_text(display),
+                                           "scope": candidate.get("completeness", "complete"),
+                                           "provenance": _safe_text(candidate["provenance"]),
+                                           "candidate_hash": candidate["hash"],
+                                           "approval_code": candidate["ui_token"],
+                                           "staged_at": int(candidate["staged_at"])},
+                    )
+                if data["inventory_source"] in ("approved_baseline", "approved_partial_baseline"):
+                    before, after = {}, {}
+                    for values, target in ((data["records"], before), (candidate["records"], after)):
+                        for owner, kind, ttl, wire, display in values:
+                            target.setdefault((owner, kind), []).append((ttl, wire, display))
+                    for owner, kind in sorted(before.keys() | after.keys()):
+                        left, right = sorted(before.get((owner, kind), [])), sorted(after.get((owner, kind), []))
+                        if left == right:
+                            continue
+                        action = "newly observed" if not left else "removed from candidate" if not right else "changed"
+                        for phase, entries in (("approved", left), ("candidate", right)):
+                            for ttl, wire, display in entries:
+                                yield TableRow(
+                                    path=["networking", "dns_zone_candidate_changes"],
+                                    key_columns={"zone": zone, "owner": owner, "type": kind, "phase": phase,
+                                                 "rdata_wire": wire, "ttl": ttl},
+                                    inventory_columns={"change": action, "rdata": _safe_text(display),
+                                                       "candidate_hash": candidate["hash"],
+                                                       "approval_code": candidate["ui_token"]},
+                                )
+            delegation = data.get("delegation_candidate")
+            if delegation:
+                content = delegation["data"]
+                for field in ("ns", "ds", "glue", "addresses"):
+                    if field in ("ns", "ds"):
+                        rows = [("", item) for item in content[field]]
+                    else:
+                        rows = [(name, item) for name, addresses in content[field].items() for item in addresses]
+                    if not rows:
+                        rows = [("", "(empty)")]
+                    for name, value in rows:
+                        yield TableRow(
+                            path=["networking", "dns_delegation_candidates"],
+                            key_columns={"zone": zone, "field": field, "name": _safe_text(name), "value": _safe_text(value)},
+                            inventory_columns={"candidate_hash": delegation["hash"], "approval_code": delegation["ui_token"],
+                                               "observed_at": int(delegation["observed_at"])},
+                        )
             source = data["inventory_source"]
             timestamp = data["inventory_observed_at"]
             if source == "none" or (source == "live_snapshot" and not _fresh(timestamp)):

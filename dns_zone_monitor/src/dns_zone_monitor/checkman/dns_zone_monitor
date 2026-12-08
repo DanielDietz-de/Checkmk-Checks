@@ -8,7 +8,12 @@ description:
  a separately approved, persistent local baseline. External mode performs
  direct DNS queries even when provider APIs, AXFR or live imports are unavailable.
  No provider API is required. Full-zone collection is an independent optional
- source of evidence.
+ source of evidence. On initial discovery, stage a complete transfer/export
+ candidate or a clearly labelled partial reference from authoritative DNS.
+ Review candidate records in HW/SW inventory and approve an exact one-time
+ code in Setup. Partial approval requires an additional explicit consent.
+ Disputed answers cannot be approved and a complete reference cannot be
+ downgraded. Normal polling never approves changes.
 
  External mode provides nine services. Collection describes whole-zone input.
  Integrity and Resolution describe baseline verification. Changes contains
@@ -38,4 +43,5 @@ inventory:
  Nine services are discovered for each external-mode zone: Collection,
  Integrity, Changes, Replication, Resolution, Availability, Delegation,
  Coverage and Baseline. Legacy complete-zone payloads discover five services.
- HW/SW inventory includes labelled reference records when inventory is enabled.
+ HW/SW inventory includes labelled reference records, pending candidate records,
+ candidate differences and delegation candidate evidence when inventory is enabled.

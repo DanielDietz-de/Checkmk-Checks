@@ -2,12 +2,13 @@
 
 Complete census, approved reference, parent delegation and public DNS answers
 are independent evidence streams. Transfer failures never gate direct checks.
-No partial query result can become a baseline or a complete zone inventory.
+Partial discovery can become an explicitly approved partial reference, never a complete zone inventory.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import secrets
 import time
 
 import dns.exception
@@ -19,6 +20,7 @@ import dns.rdatatype
 import dns_zone_core as core
 from dns_zone_delegation import discover_delegation
 from dns_zone_probe import probe_baseline
+from dns_zone_discovery import discover_records
 
 MAX_TARGETS = 64
 MAX_PENDING = 20000
@@ -89,7 +91,10 @@ def delegation_status(state: dict, observation: dict, now: int) -> dict:
                       ([observation["error"]] if observation.get("error") else []))
     data = canonical_delegation(observation)
     identity = core.digest(data)
-    state["delegation_candidate"] = {"hash": identity, "data": data, "observed_at": now}
+    prior = state.get("delegation_candidate") or {}
+    token = prior.get("ui_token") if prior.get("hash") == identity else None
+    state["delegation_candidate"] = {"hash": identity, "data": data, "observed_at": now,
+                                     "ui_token": token or secrets.token_hex(32)}
     if state.get("delegation_observation_hash") != identity:
         core.history_event(state, {"at": now, "event": "delegation-observation",
                                  "from": state.get("delegation_observation_hash"),
@@ -356,10 +361,102 @@ def aggregate_changes(state: dict, config: dict, direct: dict, approved: dict | 
             details.append(f"{source}: {change['owner']} {change['type']}: "
                            f"{core.encoded(change['before']).decode()[:1500]} -> "
                            f"{core.encoded(change['after']).decode()[:1500]}")
+    scope = "partial baseline; outside-reference RRsets are unreviewed, not proven new" if approved.get("completeness") == "partial" else "baseline"
     return status(combine(levels + [direct["state"]]),
-                  f"{count} observed RRset differences against approved baseline "
+                  f"{count} observed RRset differences against approved {scope} "
                   "(source-specific counts; unresolved observations retained)",
                   details, count=count)
+
+
+def stage_discovery(root, state, config, servers, census, now):
+    """Prepare a frozen candidate, never replace an existing approved reference.
+
+    An explicit new request allows refresh after approval. Trusted file imports
+    have priority, then mutually consistent complete transfers, then discovery.
+    Failed restaging preserves the previous candidate; it never creates an empty one.
+    """
+    approved = state["approved"]
+    request = config.get("discovery_request")
+    explicit = bool(request and request != state.get("last_discovery_request"))
+    if not explicit and (approved or state.get("approval_candidate") or not config["initial_discovery"]):
+        return None
+    try:
+        if explicit and config.get("reference_file"):
+            candidate = core.read_reference(root, config["zone"], config["reference_file"])
+        elif census and len({item["hash"] for item in census.values()}) == 1:
+            candidate = dict(next(iter(census.values())), completeness="complete",
+                             provenance="complete-census:" + ",".join(sorted(census)))
+        elif approved and approved.get("completeness", "complete") == "complete":
+            return "A complete approved reference cannot be replaced by partial discovery; import a complete zone"
+        elif servers:
+            candidate, report = discover_records(config["zone"], servers, config,
+                                                 approved["records"] if approved else ())
+            state["discovery_report"] = report
+            if candidate is None:
+                if report.get("unverified_previous_pairs"):
+                    return "Discovery did not conclusively recheck every previously monitored RRset; no replacement candidate created"
+                return "Discovery could not establish consistent apex SOA and NS; no candidate created"
+        else:
+            return "No authoritative query endpoints for initial discovery"
+        # A partial candidate must not replace a complete trusted reference.
+        if approved and approved.get("completeness", "complete") == "complete" and candidate["completeness"] == "partial":
+            return "A complete approved reference cannot be replaced by partial discovery; import a complete zone"
+        core.put_candidate(state, candidate, int(time.time()))
+        if explicit:
+            state["last_discovery_request"] = request
+        return None
+    except (dns.exception.DNSException, OSError, EOFError, ValueError, KeyError, TypeError):
+        return "Candidate discovery/import failed; the prior reference and candidate remain unchanged"
+
+
+def baseline_status(state, error, now):
+    """Expose the frozen reference and exact one-time approval code in Checkmk."""
+    approved = state.get("approved")
+    candidate = state.get("approval_candidate")
+    partial = bool(approved and approved.get("completeness") == "partial")
+    level = 1 if partial else (0 if approved else 3)
+    details = []
+    summary = ("Approved " + ("PARTIAL" if partial else "complete") +
+               f" local baseline: {len(approved['records'])} records") if approved else "No approved local DNS baseline"
+    if approved:
+        details.extend(["SHA-256 " + approved["hash"],
+                        "Provenance: " + approved.get("provenance", "previous complete-zone approval")])
+    if partial:
+        details.append("Only discovered RRsets are in the approved reference; unknown names and types remain outside it")
+    if candidate:
+        scope = candidate.get("completeness", "complete").upper()
+        summary += f"; {scope} candidate awaiting review ({len(candidate['records'])} records)"
+        level = 1 if approved else 3
+        details.extend([f"Candidate scope: {scope}; staged epoch {candidate['staged_at']}",
+                        "Candidate SHA-256 " + candidate["hash"],
+                        "Candidate provenance: " + candidate.get("provenance", "complete zone")])
+        if candidate.get("discovery"):
+            details.append("Discovery evidence: " + core.encoded(candidate["discovery"]).decode())
+            if candidate["discovery"].get("conflicting_pairs"):
+                level = 2
+                details.insert(0, "Disputed authoritative answers: resolve disagreement or import a trusted complete reference before approval")
+        if candidate.get("ui_token") and 0 <= now-candidate["staged_at"] <= core.UI_APPROVAL_MAX_AGE:
+            details.append("Setup approval code: " + candidate["ui_token"])
+            details.append("Review the candidate records in HW/SW inventory, then paste the code into this zone's Setup rule and activate changes")
+        else:
+            details.append("Candidate approval code expired or absent; stage a new candidate via a new discovery request ID")
+    elif not approved:
+        details.append("Enable initial discovery or stage a trusted zone export")
+    if error and state.get("discovery_report"):
+        details.append("Latest discovery evidence: " + core.encoded(state["discovery_report"]).decode())
+    if error:
+        level = 2 if level == 2 else (1 if approved else 3)
+        details.insert(0, error)
+    return status(level, summary, details)
+
+
+def candidate_payload(state):
+    """Publish a separately labelled immutable candidate for inventory review."""
+    item = state.get("approval_candidate")
+    if not item:
+        return None
+    return {key: item[key] for key in ("hash", "records", "staged_at", "completeness", "provenance", "ui_token")
+            if key in item}
 
 
 def poll_external(root, host: str, config: dict) -> dict:
@@ -368,6 +465,16 @@ def poll_external(root, host: str, config: dict) -> dict:
     try:
         with core.locked_state(root, host, zone) as (path, state):
             now = int(time.time())
+            candidate = state.get("approval_candidate")
+            if candidate and not candidate.get("ui_token"):
+                candidate["ui_token"] = secrets.token_hex(32)
+                candidate.setdefault("completeness", "complete")
+            request = config.get("discovery_request")
+            refreshing = bool(request and request != state.get("last_discovery_request"))
+            approval_error = ("Finish staging the requested candidate before approving it"
+                              if refreshing and config.get("baseline_approval") and
+                              config["baseline_approval"] != state.get("baseline_ui_consumed")
+                              else core.apply_setup_baseline(state, config, now))
             approved = state["approved"]
             if config["discover_authorities"]:
                 # Discovery cannot consume the separately allocated direct-query budget.
@@ -375,6 +482,17 @@ def poll_external(root, host: str, config: dict) -> dict:
                     zone, time.monotonic() + min(15.0, config["query_budget"]),
                     query_timeout=config["query_timeout"])
                 delegation_result = delegation_status(state, delegation, now)
+                delegation_error = core.apply_setup_delegation(state, config, int(time.time()))
+                if not delegation_error and state.get("approved_delegation", {}).get("hash") == state.get("delegation_candidate", {}).get("hash") and state.get("delegation_last_complete"):
+                    delegation_result = status(0, "Parent delegation and nameserver addresses match approved reference")
+                if delegation_error:
+                    delegation_result["details"].insert(0, delegation_error)
+                    if delegation_result["state"] == 0:
+                        delegation_result["state"] = 1
+                delegation_candidate = state.get("delegation_candidate")
+                if delegation_candidate and state.get("delegation_last_complete") and state.get("approved_delegation", {}).get("hash") != delegation_candidate["hash"]:
+                    delegation_result["details"].insert(0, "Setup delegation approval code: " + delegation_candidate["ui_token"])
+                    delegation_result["details"].insert(1, "Review parent NS, DS, glue and addresses in HW/SW inventory before approval")
             else:
                 delegation = {"ok": False, "complete": False, "addresses": {}}
                 state["delegation_last_complete"] = False
@@ -396,6 +514,7 @@ def poll_external(root, host: str, config: dict) -> dict:
             # This operation is deliberately after probing and has its own budget.
             census, failures, requested = collect_census(root, config, servers)
             census_changes(state, census, approved, config, now)
+            discovery_error = stage_discovery(root, state, config, servers, census, now)
             current = next(iter(census.values()), None)
             all_census = bool(requested) and not failures and len(census) == len(requested)
             consistent = bool(census) and len({item["hash"] for item in census.values()}) == 1
@@ -418,13 +537,7 @@ def poll_external(root, host: str, config: dict) -> dict:
             full_zone = bool(servers) and targets_complete and set(servers).issubset(public_transfers)
             if config["discover_authorities"]:
                 full_zone = full_zone and bool(delegation.get("complete"))
-            baseline_result = (
-                status(0, f"Approved local baseline: {len(approved['records'])} records",
-                       ["SHA-256 " + approved["hash"],
-                        "Provenance: " + approved.get("provenance", "previous complete-zone approval")])
-                if approved else status(3, "An independently reviewed local DNS baseline is required",
-                                        ["Stage a trusted zone export and explicitly approve its SHA-256 hash"])
-            )
+            baseline_result = baseline_status(state, approval_error or discovery_error, int(time.time()))
             expected, checked = probe["expected"], probe["checked"]
             excluded_count = probe.get("excluded_count", len(probe["excluded"]))
             coverage_complete = bool(approved and servers and targets_complete and probe["complete"] and
@@ -437,7 +550,9 @@ def poll_external(root, host: str, config: dict) -> dict:
             if not coverage_complete:
                 coverage_level = 3
             else:
-                coverage_level = 0 if full_zone else 1
+                coverage_level = 0 if full_zone and approved.get("completeness", "complete") == "complete" else 1
+            if approved and approved.get("completeness") == "partial":
+                coverage_details.append("Approved reference is PARTIAL; review a complete transfer or import before claiming complete baseline coverage")
             coverage = status(
                 coverage_level, f"{checked}/{expected} known RRset answers verified; "
                 f"{excluded_count} records/sets excluded from direct queries; "
@@ -474,12 +589,15 @@ def poll_external(root, host: str, config: dict) -> dict:
                 "zone": zone, "mode": "external", "ok": True, "observed_at": int(time.time()),
                 "records": inventory["records"] if inventory else [],
                 "hash": inventory["hash"] if inventory else None,
-                "inventory_source": "approved_baseline" if approved else ("live_snapshot" if current else "none"),
+                "inventory_source": ("approved_partial_baseline" if approved.get("completeness") == "partial" else "approved_baseline") if approved else ("live_snapshot" if current else "none"),
                 "inventory_observed_at": (approved.get("approved_at", 0) if approved else
                                           (now if current else None)),
                 "collection": collection, "integrity": integrity, "changes": changes,
                 "replication": replication, "resolution": direct, "availability": availability,
                 "delegation": delegation_result, "coverage": coverage, "baseline": baseline_result,
+                "candidate": candidate_payload(state),
+                "delegation_candidate": state.get("delegation_candidate") if state.get("delegation_last_complete") and
+                    state.get("approved_delegation", {}).get("hash") != (state.get("delegation_candidate") or {}).get("hash") else None,
             }
     except (dns.exception.DNSException, OSError, EOFError, ValueError, KeyError, TypeError):
         return {"zone": zone, "mode": "external", "ok": False,

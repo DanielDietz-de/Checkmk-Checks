@@ -190,3 +190,35 @@ def test_whole_section_bound_and_malformed_items(check, monkeypatch):
         section(check, payload())
     assert next(check.check_dns_zone_monitor("invalid-item", {})).state == FakeState.UNKNOWN
     assert next(check.check_dns_zone_monitor("example.test. Unknown", {})).state == FakeState.UNKNOWN
+
+
+def test_pending_candidate_and_delegation_inventory_are_separate(check):
+    data = payload()
+    data["candidate"] = {"hash": "b" * 64, "ui_token": "c" * 64,
+                         "records": [["mail.example.test.", "A", 600, "c0000202", "192.0.2.2"]],
+                         "completeness": "partial", "provenance": "authoritative-discovery",
+                         "staged_at": time.time()}
+    data["delegation_candidate"] = {"hash": "d" * 64, "ui_token": "e" * 64, "observed_at": time.time(),
+        "data": {"ns": ["ns.example.test."], "ds": [], "glue": {}, "addresses": {"ns.example.test.": ["192.0.2.53"]}}}
+    rows = list(check.inventory_dns_zone_monitor(section(check, data)))
+    candidates = [r for r in rows if r.path == ["networking", "dns_zone_candidates"]]
+    assert len(candidates) == 1
+    assert candidates[0].inventory_columns["scope"] == "partial"
+    assert candidates[0].inventory_columns["approval_code"] == "c" * 64
+    delegation = [r for r in rows if r.path == ["networking", "dns_delegation_candidates"]]
+    assert {r.key_columns["field"] for r in delegation} == {"ns", "ds", "glue", "addresses"}
+    assert all(r.inventory_columns["approval_code"] == "e" * 64 for r in delegation)
+    reference = [r for r in rows if r.path == ["networking", "dns_zone_records"]]
+    assert len(reference) == 1 and reference[0].key_columns["owner"] == "www.example.test."
+    differences = [r for r in rows if r.path == ["networking", "dns_zone_candidate_changes"]]
+    assert {r.inventory_columns["change"] for r in differences} == {"newly observed", "removed from candidate"}
+    data["candidate"]["ui_token"] = "bad"
+    with pytest.raises(ValueError):
+        section(check, data)
+
+
+def test_partial_approved_inventory_has_distinct_provenance(check):
+    data = payload()
+    data["inventory_source"] = "approved_partial_baseline"
+    entry = next(check.inventory_dns_zone_monitor(section(check, data)))
+    assert entry.inventory_columns["source"] == "approved_partial_baseline"
