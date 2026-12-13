@@ -233,6 +233,16 @@ try {
         $privatePath=Join-Path $temporary 'key.crt.bak'
         [IO.File]::WriteAllBytes($privatePath,$combined)
         $fileAcl=Get-HygieneDacl $privatePath $trusted
+        if ($fileAcl.status -ne 'restricted' -or $fileAcl.writable) {
+            Write-Output ('ACL fixture result: '+(ConvertTo-HygieneAsciiJson $fileAcl))
+            $diagnosticHandle=$null
+            try {
+                $diagnosticHandle=[CertificateHygiene.NativeFile]::OpenChecked($privatePath,$false)
+                $diagnosticDescriptor=[CertificateHygiene.NativeFile]::ReadSecurity($diagnosticHandle)
+                Write-Output ('Native ACL descriptor length: '+$diagnosticDescriptor.Length)
+            } catch { throw ('Native ACL primitive failed: '+$_.Exception.Message) }
+            finally { if ($null -ne $diagnosticHandle) { $diagnosticHandle.Dispose() } }
+        }
         Assert-HygieneTest ($fileAcl.status -eq 'restricted' -and -not $fileAcl.writable) 'restricted file ACL recognized by SID'
         $aclFile=Get-Acl -LiteralPath $privatePath
         $aclFile.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(

@@ -98,7 +98,7 @@ namespace CertificateHygiene {
                 if (status < 0) {
                     if (status == unchecked((int)0xC0000034) || status == unchecked((int)0xC000003A) ||
                         status == unchecked((int)0xC000000F)) throw new FileNotFoundException("file_not_found");
-                    throw new IOException("no_reparse_open_failed");
+                    throw new IOException("no_reparse_open_failed:" + status.ToString("X8"));
                 }
                 Info info;
                 if (handle == null || handle.IsInvalid || !GetFileInformationByHandle(handle, out info))
