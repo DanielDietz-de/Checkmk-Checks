@@ -90,10 +90,11 @@ namespace CertificateHygiene {
                 // anywhere in the path. Do not retry with weaker open semantics.
                 attributes.Attributes = 0x40 | 0x1000;
                 IoStatus io;
-                // GENERIC_READ, share READ only; FILE_OPEN, synchronous, open reparse.
+                // FILE_GENERIC_READ includes SYNCHRONIZE explicitly for synchronous Nt I/O.
+                // Share READ only; FILE_OPEN, synchronous, open reparse.
                 // Holding directory handles also denies replacement while enumerating.
                 uint options = 0x20u | 0x00200000u | (directory ? 0x1u : 0x40u);
-                int status = NtCreateFile(out handle, 0x80000000u, ref attributes, out io,
+                int status = NtCreateFile(out handle, 0x00120089u, ref attributes, out io,
                     IntPtr.Zero, 0, 1, 1, options, IntPtr.Zero, 0);
                 if (status < 0) {
                     if (status == unchecked((int)0xC0000034) || status == unchecked((int)0xC000003A) ||

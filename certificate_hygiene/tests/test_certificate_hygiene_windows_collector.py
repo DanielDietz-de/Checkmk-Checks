@@ -55,7 +55,7 @@ def test_private_container_import_is_ephemeral_and_never_falls_back():
 
 def test_file_access_holds_a_nofollow_readonly_handle_and_reports_limits():
     source = COLLECTOR.read_text(encoding="utf-8")
-    assert "NtCreateFile(out handle, 0x80000000u," in source
+    assert "NtCreateFile(out handle, 0x00120089u," in source
     assert "IntPtr.Zero, 0, 1, 1, options" in source
     assert "attributes.Attributes = 0x40 | 0x1000" in source
     assert "ReadSecurity($Handle)" in source
