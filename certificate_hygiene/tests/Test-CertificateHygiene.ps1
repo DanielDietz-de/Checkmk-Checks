@@ -68,6 +68,46 @@ function ConvertTo-TestPem {
     return '-----BEGIN '+$Label+"-----"+[Environment]::NewLine+[Convert]::ToBase64String($Bytes)+[Environment]::NewLine+'-----END '+$Label+'-----'
 }
 
+function New-SyntheticUnmatchedPfx {
+    <# Generate unmatched key/certificate bags; optional matching IDs forge association. #>
+    param([bool]$SameLocalKeyId)
+    [void][Reflection.Assembly]::Load('System.Security.Cryptography.Pkcs')
+    $certificateKey=[Security.Cryptography.RSA]::Create(2048)
+    $differentKey=[Security.Cryptography.RSA]::Create(2048)
+    $certificate=$null; $publicCertificate=$null
+    try {
+        $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new(
+            'CN=unmatched-key-test.invalid',$certificateKey,[Security.Cryptography.HashAlgorithmName]::SHA256,
+            [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true,$false,0,$true))
+        $certificate=$request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-1),[DateTimeOffset]::UtcNow.AddDays(1))
+        $publicCertificate=[Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificate($certificate.RawData)
+        $safe=[Security.Cryptography.Pkcs.Pkcs12SafeContents]::new()
+        $certificateBag=$safe.AddCertificate($publicCertificate)
+        $keyBag=$safe.AddKeyUnencrypted($differentKey)
+        if ($SameLocalKeyId) {
+            $oid=[Security.Cryptography.Oid]::new('1.2.840.113549.1.9.21')
+            $encoded=[Security.Cryptography.AsnEncodedData]::new($oid,[byte[]]@(4,1,1))
+            $values=[Security.Cryptography.AsnEncodedDataCollection]::new($encoded)
+            $attribute=[Security.Cryptography.CryptographicAttributeObject]::new($oid,$values)
+            [void]$certificateBag.Attributes.Add($attribute)
+            [void]$keyBag.Attributes.Add($attribute)
+        }
+        $builder=[Security.Cryptography.Pkcs.Pkcs12Builder]::new()
+        $builder.AddSafeContentsUnencrypted($safe)
+        $builder.SealWithMac('',[Security.Cryptography.HashAlgorithmName]::SHA256,1)
+        return @{
+            Data=$builder.Encode()
+            KeyPublicHash=(Get-HygieneHash $differentKey.ExportSubjectPublicKeyInfo())
+            CertPublicHash=(Get-HygieneSpkiHash $certificate.RawData)
+        }
+    } finally {
+        if ($null -ne $publicCertificate) { $publicCertificate.Dispose() }
+        if ($null -ne $certificate) { $certificate.Dispose() }
+        $certificateKey.Dispose(); $differentKey.Dispose()
+    }
+}
+
 $resources=[Collections.Generic.List[object]]::new()
 $temporary=$null
 try {
@@ -141,7 +181,7 @@ try {
     if ($boundedPfxAvailable) {
         Assert-HygieneTest ($container.kind -eq 'container_private' -and $container.private_key -eq $true) 'empty-password PFX private key detected'
         Assert-HygieneTest ($container.encrypted -eq $false -and $container.installed_match) 'openable PFX not exempted by store'
-        Assert-HygieneTest ($container.key_fingerprints.Count -eq 1 -and $container.is_ca_key -eq $false) 'leaf PFX proof binds public key and key ownership'
+        Assert-HygieneTest ($container.key_fingerprints.Count -eq 1 -and $null -eq $container.is_ca_key -and $container.error -eq 'pfx_bag_inventory_unverified') 'actual leaf PFX key is identified while complete bag inventory stays unknown'
     } else {
         Assert-HygieneTest ($container.kind -eq 'container_unknown' -and $container.error -eq 'pfx_bounded_import_unavailable') 'legacy Framework never imports attacker-controlled PFX with unbounded KDF'
     }
@@ -158,7 +198,22 @@ try {
     [void]$chain.Add($leaf.cert); [void]$chain.Add($publicCa)
     $chainPfx=$chain.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,[string]::Empty)
     $chainRecord=ConvertFrom-HygieneMaterial $chainPfx 'C:\fixture\chain.pfx' $installed
-    if ($boundedPfxAvailable) { Assert-HygieneTest ($chainRecord.private_key -eq $true -and $chainRecord.is_ca_key -eq $false) 'public CA chain does not turn leaf key into CA key' }
+    if ($boundedPfxAvailable) { Assert-HygieneTest ($chainRecord.private_key -eq $true -and $null -eq $chainRecord.is_ca_key) 'public CA chain does not turn leaf key into CA key' }
+    if ($boundedPfxAvailable) {
+        $publicPfx=$publicCa.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,[string]::Empty)
+        $publicContainer=ConvertFrom-HygieneMaterial $publicPfx 'C:\fixture\public-only.pfx' $installed
+        Assert-HygieneTest ($publicContainer.kind -eq 'container_unknown' -and $publicContainer.error -eq 'pfx_bag_inventory_unverified') 'certificate-only loader result never proves complete PFX bag inventory'
+        $orphanFixture=New-SyntheticUnmatchedPfx $false
+        $orphan=ConvertFrom-HygieneMaterial $orphanFixture.Data 'C:\fixture\orphan-private.pfx' $installed
+        Assert-HygieneTest ($orphan.kind -eq 'container_unknown' -and $null -ne $orphan.error -and $orphan.is_ca_key -ne $true) 'unassociated private bag cannot become public clean'
+        $forgedFixture=New-SyntheticUnmatchedPfx $true
+        $forged=ConvertFrom-HygieneMaterial $forgedFixture.Data 'C:\fixture\forged-localkeyid.pfx' $installed
+        Assert-HygieneTest ($null -ne $forged.error -and $forged.kind -ne 'public_certificate' -and $forged.is_ca_key -ne $true) 'forged bag association never falsely labels an unrelated key as CA'
+        if ($forged.key_fingerprints.Count -gt 0) {
+            Assert-HygieneTest ($forged.key_fingerprints -contains $forgedFixture.KeyPublicHash -and $forged.key_fingerprints -notcontains $forgedFixture.CertPublicHash) 'private key identity comes from actual private object public SPKI'
+            Assert-HygieneTest ($forged.error -eq 'key_association_mismatch') 'mismatched certificate key association is explicit'
+        }
+    }
     $jks=ConvertFrom-HygieneMaterial ([byte[]]@(254,237,254,237,0,0,0,2)) 'C:\fixture\old.jks' $installed
     Assert-HygieneTest ($jks.kind -eq 'container_unknown' -and $null -eq $jks.encrypted) 'unsupported keystore contents unknown'
     $record=New-HygieneFileRecord ("C:\fixture\line"+[char]10+[char]252+'.pem')
@@ -309,8 +364,15 @@ try {
 } finally {
     if ($null -ne $temporary -and [IO.Directory]::Exists($temporary)) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     foreach ($item in $resources) { $item.Dispose() }
-    foreach ($name in @('keyDer','combined','pfx','protected','caPfx','chainPfx','caKeyDer','pkcs8','hostilePfx','nested','paddedPrivate','privateTail')) {
+    foreach ($name in @('orphanFixture','forgedFixture')) {
+        $fixture=Get-Variable -Name $name -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $fixture -and $fixture.Data -is [byte[]]) { [Array]::Clear($fixture.Data,0,$fixture.Data.Length) }
+    }
+    foreach ($name in @('keyDer','combined','pfx','protected','caPfx','chainPfx','caKeyDer','pkcs8','hostilePfx','nested','paddedPrivate','privateTail','publicPfx')) {
         $bytes=Get-Variable -Name $name -ValueOnly -ErrorAction SilentlyContinue
         if ($bytes -is [byte[]]) { [Array]::Clear($bytes,0,$bytes.Length) }
     }
 }
+
+# The wrapper smoke deliberately exercises a nonzero child exit; assertions own success.
+exit 0

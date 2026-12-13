@@ -26,7 +26,7 @@ critical/warning findings, errors, scanned files, duration and report age.
 | Public certificate without a use/store match | Informational metadata; optional WARN |
 | Unencrypted private key without declared use or exact approval | CRIT |
 | Encrypted private key without declared use or exact approval | WARN |
-| Private-key PFX/P12 readable with an empty password | CRIT until exact-file approval |
+| Private-key PFX/P12 readable with an empty password | CRIT until exact-file approval; Windows full bag coverage remains UNKNOWN |
 | PFX, JKS or another container whose contents cannot be established | Unresolved; WARN finding, UNKNOWN coverage when inspection failed |
 | Sensitive file readable by an unapproved identity | CRIT |
 | Candidate or ancestor permits unapproved modification/replacement | CRIT |
@@ -63,6 +63,16 @@ private-key containers. Approvals never suppress exposure, replaceability,
 scan errors, weak certificate parameters or declared certificate validity.
 Expired approvals remain a warning until reviewed or removed.
 
+Windows PFX inspection is deliberately partial even on the modern runtime.
+The bounded certificate loader does not prove that every orphaned or nested
+key/secret bag was inventoried. The collector uses the actual private-key
+object's public identity for correlation, and never treats a certificate-only
+collection as proof of a public-only PFX. Every Windows PFX report therefore
+retains `pfx_bag_inventory_unverified` (or a more specific inspection failure).
+An exact approval can remove the container-assignment finding; it cannot turn
+this coverage gap into OK. Confirmed critical findings still remain CRIT.
+This limitation also applies to an intentionally retained IIS CCS PFX.
+
 Other parameters: `max_age=93600` seconds (26 hours),
 `minimum_rsa_bits=2048`, `expiry_warning_days=30`,
 `expiry_critical_days=7`, `warn_unassigned_public=false`,
@@ -88,7 +98,7 @@ exception text in the protocol. The Checkmk server independently validates it.
   intended whole-host coverage. The collector has no third-party Python dependency.
 - Windows recommended deployment: PowerShell 7.5+ with .NET 9+ and a Checkmk
   agent running as SYSTEM or an explicitly qualified privileged account.
-  Bounded PFX inspection requires the public X509CertificateLoader API with
+  Bounded partial PFX inspection requires the public X509CertificateLoader API with
   explicit Pkcs12LoaderLimits and EphemeralKeySet. Windows PowerShell 5.1 with
   a fully patched .NET Framework 4.7.2+ supports restricted PEM/DER, file/ACL
   and store inspection; PFX inspection there reports UNKNOWN with
@@ -219,9 +229,10 @@ Deny entries do not cancel suspicious allow entries in this assessment.
 
 Public fingerprints are compared with readable **LocalMachine** stores.
 Current-user and unloaded service-user stores are outside that comparison.
-Store membership is informational. Bounded empty-password PFX inspection on the modern runtime is ephemeral;
+Store membership is informational. Bounded partial empty-password PFX inspection on the modern runtime is ephemeral;
 a failed probe means unknown contents/protection, not proven strong encryption.
-No passwords are guessed or accepted in configuration.
+No passwords are guessed or accepted in configuration. Full Windows PFX
+bag coverage remains explicitly unverified after a successful metadata probe.
 
 ## Discovery and fleet acceptance
 

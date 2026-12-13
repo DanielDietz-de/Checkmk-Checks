@@ -19,6 +19,10 @@ import unittest
 
 SITE = Path(os.environ["OMD_ROOT"])
 COLLECTOR = SITE / "local/share/check_mk/agents/plugins/mk_certificate_hygiene"
+# OMD exports site-specific library paths. The system OpenSSL binary must use
+# system libraries, just as the installed collector does for every invocation.
+OPENSSL_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+               "OPENSSL_CONF": "/dev/null"}
 sys.path.insert(0, str(SITE / "local/lib/python3"))
 
 from cmk.agent_based.v2 import Result, Service, State
@@ -76,11 +80,13 @@ class SiteRuntimeTests(unittest.TestCase):
                  "-subj", "/CN=certificate-hygiene.invalid",
                  "-addext", "basicConstraints=critical,CA:FALSE"],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                env=OPENSSL_ENV,
             )
             subprocess.run(
                 ["/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(key),
                  "-in", str(cert), "-out", str(container), "-passout", "pass:"],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                env=OPENSSL_ENV,
             )
             for path in (key, cert, container):
                 path.chmod(0o600)

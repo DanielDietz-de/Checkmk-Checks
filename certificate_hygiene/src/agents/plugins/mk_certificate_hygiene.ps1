@@ -509,7 +509,7 @@ function Set-HygieneKeyRoles {
                 if (-not $leafIds.Contains($key)) { $allLeaf=$false }
             }
             if ($anyCa) { $record.is_ca_key=$true }
-            elseif ($allLeaf -and $record.error -ne 'key_identity_unresolved') { $record.is_ca_key=$false }
+            elseif ($allLeaf -and $null -eq $record.error) { $record.is_ca_key=$false }
             else { $record.is_ca_key=$null }
         }
     }
@@ -695,6 +695,25 @@ function Import-HygienePfx {
         [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet,$limits)
 }
 
+function Get-HygienePfxPrivateIdentity {
+    <# Export only PUBLIC SPKI from the actual loaded private-key object.
+       Certificate public metadata is not proof: localKeyId may misassociate bags. #>
+    param([Security.Cryptography.X509Certificates.X509Certificate2]$Certificate)
+    $privateObject=$null
+    try {
+        $privateObject=switch ($Certificate.PublicKey.Oid.Value) {
+            '1.2.840.113549.1.1.1' { [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate); break }
+            '1.2.840.113549.1.1.10' { [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate); break }
+            '1.2.840.10045.2.1' { [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($Certificate); break }
+            '1.2.840.10040.4.1' { [Security.Cryptography.X509Certificates.DSACertificateExtensions]::GetDSAPrivateKey($Certificate); break }
+            default { $null }
+        }
+        if ($null -eq $privateObject) { return '' }
+        return Get-HygieneHash $privateObject.ExportSubjectPublicKeyInfo()
+    } catch { return '' }
+    finally { if ($null -ne $privateObject) { $privateObject.Dispose() } }
+}
+
 function ConvertFrom-HygieneMaterial {
     <# Parse public metadata; failed container decoding must never mean encrypted-safe. #>
     param([byte[]]$Bytes, [string]$Path, [Collections.Generic.HashSet[string]]$Installed)
@@ -759,14 +778,24 @@ function ConvertFrom-HygieneMaterial {
                 # Empty-password test only, bounded KDF and no persistent key flags.
                 $collection=Import-HygienePfx $Bytes
                 $containerOpened=$true
+                # The bounded certificate loader does not inventory every key/secret bag.
+                # Keep PFX inspection explicitly incomplete, including public-only results.
+                $record.error='pfx_bag_inventory_unverified'
                 if ($collection.Count -gt 128) { throw 'container_certificate_limit' }
                 foreach ($cert in $collection) {
                     $metadata=Get-HygieneCertificateMetadata $cert
                     $certificates.Add($metadata); $parsedCert=$true
                     if ($cert.HasPrivateKey) {
                         $private=$true; $unencrypted=$true
-                        [void]$keys.Add($metadata.key_fingerprint)
-                        if ($metadata.is_ca) { $caPrivate=$true }
+                        $actualKeyIdentity=Get-HygienePfxPrivateIdentity $cert
+                        if (-not $actualKeyIdentity) {
+                            if ($record.error -ne 'key_association_mismatch') { $record.error='pfx_private_key_identity_unresolved' }
+                        }
+                        else {
+                            [void]$keys.Add($actualKeyIdentity)
+                            if ($actualKeyIdentity -ne $metadata.key_fingerprint) { $record.error='key_association_mismatch' }
+                            elseif ($metadata.is_ca) { $caPrivate=$true }
+                        }
                     }
                 }
             } finally { if ($null -ne $collection) { foreach ($cert in $collection) { $cert.Dispose() } } }
@@ -795,15 +824,16 @@ function ConvertFrom-HygieneMaterial {
             }
         } elseif (-not $private -and -not $parsedCert) { $record.error='unsupported_pem_material' }
     } catch {
-        $record.error = if ($_.Exception.Message -eq 'pfx_bounded_import_unavailable') { 'pfx_bounded_import_unavailable' }
+        $record.error = if ($record.error -eq 'key_association_mismatch') { 'key_association_mismatch' }
+            elseif ($_.Exception.Message -eq 'pfx_bounded_import_unavailable') { 'pfx_bounded_import_unavailable' }
             elseif ($container) { 'container_protected_or_invalid' } else { 'material_parse_failed' }
     }
     if ($private) {
         $record.private_key=$true
         $record.encrypted = if ($unencrypted) { $false } elseif ($unknownKey) { $null } else { $true }
         $record.kind = if ($containerOpened) { 'container_private' } elseif ($record.encrypted -eq $true) { 'encrypted_private_key' } else { 'private_key' }
-        $record.is_ca_key = if ($caPrivate) { $true } elseif ($containerOpened -and -not $unknownKey) { $false } else { $null }
-    } elseif ($container -and -not $containerOpened) { $record.kind='container_unknown' }
+        $record.is_ca_key = if ($caPrivate) { $true } elseif ($containerOpened -and -not $unknownKey -and $null -eq $record.error) { $false } else { $null }
+    } elseif ($container) { $record.kind='container_unknown' }
     elseif ($parsedCert -and $null -eq $record.error) { $record.kind='public_certificate'; $record.private_key=$false; $record.encrypted=$false; $record.is_ca_key=$false }
     $record.certificates = @($certificates.ToArray())
     $record.key_fingerprints = @($keys)
