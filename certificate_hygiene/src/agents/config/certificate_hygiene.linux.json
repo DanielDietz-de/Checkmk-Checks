@@ -1,0 +1,18 @@
+{
+  "roots": "auto",
+  "excluded_paths": [
+    "/proc",
+    "/sys",
+    "/dev"
+  ],
+  "max_seconds": 300,
+  "max_files": 500000,
+  "max_candidates": 1000,
+  "max_file_size": 2097152,
+  "content_scan_bytes": 65536,
+  "max_read_bytes": 1073741824,
+  "allowed_group_ids": [
+    0
+  ],
+  "known_used_files": []
+}

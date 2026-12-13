@@ -1,0 +1,26 @@
+title: Certificate file scan coverage
+agents: linux, windows
+catalog: os
+license: MIT
+distribution: DanielDietz-de
+description:
+ Reports freshness and completeness of the certificate_hygiene agent section.
+ The read-only Linux/Python and Windows/PowerShell collectors search bounded
+ regular-file content and report scope, exclusions, counters and fixed error
+ codes. Install the matching collector on each intended monitored host.
+
+ A fresh completed declared scope is OK. Missing, invalid or partial input,
+ unknown candidate inspection, inaccessible paths and resource limits are
+ UNKNOWN. A report older than 93600 seconds, or more than 300 seconds in the
+ future, is CRIT. An absent section must also be handled by Checkmk's missing
+ monitoring data/discovery supervision.
+
+ The daily asynchronous collector cache must retain the observation timestamp.
+ Metrics include age, duration, scanned files, scan errors and candidates.
+ Completion describes configured accessible regular files and bounded content,
+ not archives, offline disks, remote mounts or arbitrary embedded secrets.
+ The separate Certificate file security service retains known CRIT findings
+ even when this service reports incomplete collection.
+inventory:
+ One aggregate service is discovered whenever the agent section is present,
+ including a syntactically invalid section.
