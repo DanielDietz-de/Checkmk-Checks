@@ -1,5 +1,9 @@
 # Certificate File Hygiene
 
+<!-- compatibility-badges:start -->
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p34-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue) ![usable until](https://img.shields.io/badge/usable%20until-2.5.99-green)
+<!-- compatibility-badges:end -->
+
 Read-only certificate and private-key file hygiene for **Linux and Windows**.
 The package searches bounded local regular-file content and reports unnecessary
 or exposed key material without importing, deleting, revoking or changing it.
@@ -370,8 +374,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `certificate_hygiene` version `1.0.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
 - Canonical manifest: `certificate_hygiene/src/info`; it declares 9 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `certificate_hygiene-1.0.0.mkp`.
+- Checksum files present: `certificate_hygiene-1.0.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

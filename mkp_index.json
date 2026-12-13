@@ -152,6 +152,14 @@
     "mkp": "bhome_notify/bhome_notify-1.2.1.mkp"
   },
   {
+    "title": "Certificate File Hygiene",
+    "name": "certificate_hygiene",
+    "description": "Bounded read-only certificate and private-key file hygiene for Linux and Windows, with separate scan coverage and security services, protected scope configuration and exact expiring approvals.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "certificate_hygiene/certificate_hygiene-1.0.0.mkp"
+  },
+  {
     "title": "Cherwell notification script",
     "name": "cherwell_notify",
     "description": "Creates tenant-neutral Ivanti/Cherwell incidents over verified HTTPS and safely acknowledges related Checkmk Event Console problems.\n",
