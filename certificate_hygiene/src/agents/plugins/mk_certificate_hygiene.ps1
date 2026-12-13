@@ -198,7 +198,7 @@ function Get-HygieneDefaults {
     <# Limits also bound parser work and serialized monitoring output. #>
     return @{
         roots = $null; excluded_paths = @(); known_used_files = @()
-        trusted_sids = @('S-1-5-18', 'S-1-5-32-544')
+        trusted_sids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
         max_seconds = 300; max_files = 500000; max_candidates = 1000
         max_file_size = 2097152; content_scan_bytes = 65536
         max_read_bytes = [int64]1073741824

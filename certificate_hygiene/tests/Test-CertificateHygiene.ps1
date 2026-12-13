@@ -203,6 +203,8 @@ try {
     Assert-HygieneTest ($lines.Length -eq 2 -and $lines[1].Length -le 4194304 -and -not $bounded.scan.complete) 'oversized protocol becomes bounded incomplete report'
     Assert-HygieneTest (@($bounded.files | Where-Object { $_.private_key -eq $true }).Count -eq 1) 'output pressure never drops an already classified private key'
     $cfg=Get-HygieneDefaults; $report=New-HygieneReport $cfg
+    $exampleConfig=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\agents\config\certificate_hygiene.windows.json') -Raw | ConvertFrom-Json
+    Assert-HygieneTest (@(Compare-Object @($cfg.trusted_sids) @($exampleConfig.trusted_sids)).Count -eq 0) 'runtime default trusted SIDs match packaged config'
     for ($i=0; $i -lt 150; $i++) { Add-HygieneError $report 'test_error' 'fixture' }
     Assert-HygieneTest ($report.scan.error_count -eq 150 -and $report.scan.errors.Count -eq 100 -and -not $report.scan.complete) 'bounded error samples retain true error count'
     Assert-HygieneTest (-not (Test-HygieneLocalPath '\\server\share') -and -not (Test-HygieneLocalPath 'C:\test:stream')) 'UNC and alternate data streams rejected'

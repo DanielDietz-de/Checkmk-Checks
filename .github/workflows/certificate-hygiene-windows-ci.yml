@@ -1,6 +1,9 @@
 name: Certificate hygiene Windows validation
 
 on:
+  push:
+    branches:
+      - "ci/certificate-hygiene-*"
   pull_request:
     paths:
       - "certificate_hygiene/**"
