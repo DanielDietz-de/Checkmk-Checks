@@ -115,6 +115,14 @@ try {
     $badCertificate=ConvertTo-TestPem 'CERTIFICATE' ([byte[]]@(1,2,3))
     $badMixed=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($badCertificate+[Environment]::NewLine+$keyPem)) 'C:\fixture\mixed.pem' $installed
     Assert-HygieneTest ($badMixed.private_key -eq $true -and $null -ne $badMixed.error) 'malformed earlier certificate never hides a key'
+    $privateRoot=Read-HygieneDerElement $keyDer 0
+    $privateVersion=Read-HygieneDerElement $keyDer $privateRoot.content
+    $privateModulus=Read-HygieneDerElement $keyDer $privateVersion.end
+    $paddedModulus=ConvertTo-TestDer 2 ([byte[]](@(0)+(Copy-HygieneDerContent $keyDer $privateModulus)))
+    $privateTail=[byte[]]::new($privateRoot.end-$privateModulus.end)
+    [Array]::Copy($keyDer,$privateModulus.end,$privateTail,0,$privateTail.Length)
+    $paddedPrivate=ConvertTo-TestDer 48 ([byte[]](@(2,1,0)+$paddedModulus+$privateTail))
+    Assert-HygieneTest ((Get-HygienePrivateKeyIdentity $paddedPrivate) -eq $mixed.key_fingerprints[0]) 'redundant DER integer padding cannot hide CA or duplicate identity'
     $directKey=ConvertFrom-HygieneMaterial $keyDer 'C:\fixture\no_extension' $installed
     Assert-HygieneTest ($directKey.private_key -eq $true -and $directKey.encrypted -eq $false) 'extensionless DER private key recognized'
     Assert-HygieneTest (Test-HygieneCandidate $keyDer 'C:\fixture\no_extension') 'extensionless DER key is a candidate'
@@ -288,7 +296,7 @@ try {
 } finally {
     if ($null -ne $temporary -and [IO.Directory]::Exists($temporary)) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     foreach ($item in $resources) { $item.Dispose() }
-    foreach ($name in @('keyDer','combined','pfx','protected','caPfx','chainPfx','caKeyDer','pkcs8','hostilePfx','nested')) {
+    foreach ($name in @('keyDer','combined','pfx','protected','caPfx','chainPfx','caKeyDer','pkcs8','hostilePfx','nested','paddedPrivate','privateTail')) {
         $bytes=Get-Variable -Name $name -ValueOnly -ErrorAction SilentlyContinue
         if ($bytes -is [byte[]]) { [Array]::Clear($bytes,0,$bytes.Length) }
     }

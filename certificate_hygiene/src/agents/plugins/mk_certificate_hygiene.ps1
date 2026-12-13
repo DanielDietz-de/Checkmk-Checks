@@ -427,6 +427,18 @@ function Get-HygieneRsaIdentity {
     if ($Modulus.Length -lt 1 -or $Modulus.Length -gt 2049 -or
         $Exponent.Length -lt 1 -or $Exponent.Length -gt 8 -or
         ($Modulus[0] -band 128) -ne 0 -or ($Exponent[0] -band 128) -ne 0) { throw 'rsa_integer_bounds' }
+    # BER-tolerant private envelopes can contain redundant positive sign octets.
+    # Normalize public integers so padding cannot hide a CA/duplicate-key match.
+    foreach ($name in @('Modulus','Exponent')) {
+        $value=if ($name -eq 'Modulus') { $Modulus } else { $Exponent }
+        $offset=0
+        while ($offset+1 -lt $value.Length -and $value[$offset] -eq 0 -and ($value[$offset+1] -band 128) -eq 0) { $offset++ }
+        if ($offset -gt 0) {
+            $canonical=[byte[]]::new($value.Length-$offset)
+            [Array]::Copy($value,$offset,$canonical,0,$canonical.Length)
+            if ($name -eq 'Modulus') { $Modulus=$canonical } else { $Exponent=$canonical }
+        }
+    }
     $integerN=New-HygieneDerEncoding 2 $Modulus
     $integerE=New-HygieneDerEncoding 2 $Exponent
     $publicSequence=New-HygieneDerEncoding 48 ([byte[]]($integerN+$integerE))
@@ -567,6 +579,11 @@ function Get-HygieneCertificateMetadata {
         '1.2.840.113549.1.1.4' { 'md5'; break }
         '1.2.840.113549.1.1.5' { 'sha1'; break }
         '1.2.840.10045.4.1' { 'sha1'; break }
+        '1.2.840.10040.4.3' { 'sha1'; break }
+        '1.2.840.10045.4.3.2' { 'sha256'; break }
+        '1.2.840.10045.4.3.3' { 'sha384'; break }
+        '1.2.840.10045.4.3.4' { 'sha512'; break }
+        '2.16.840.1.101.3.4.3.2' { 'sha256'; break }
         '1.2.840.113549.1.1.11' { 'sha256'; break }
         '1.2.840.113549.1.1.12' { 'sha384'; break }
         '1.2.840.113549.1.1.13' { 'sha512'; break }
