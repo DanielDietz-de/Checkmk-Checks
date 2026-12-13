@@ -1,0 +1,31 @@
+title: Certificate file security
+agents: linux, windows
+catalog: os
+license: MIT
+distribution: DanielDietz-de
+description:
+ Evaluates certificate-file metadata from the certificate_hygiene collector.
+ Public certificates are not secrets. A store match does not establish that a
+ file is used, and does not approve an exported private key or PFX copy.
+
+ Unassigned unencrypted private keys, readable private-key containers without
+ exact-file approval, exposed sensitive files, replaceable candidates and
+ confirmed CA private keys without CA-role approval are CRIT. Encrypted
+ unassigned keys, unverified containers, duplicate private material and legacy
+ certificate parameters are WARN. Declared certificate use enables expiry
+ checks, normally WARN at 30 days and CRIT at 7 days or when invalid.
+ Expired certificates never make their corresponding keys safe.
+
+ Protected host configuration can declare exact file use. Checkmk rules can
+ approve one absolute path plus whole-file SHA-256, owner, reason and an expiry
+ date. Optional flags permit this CA role or duplicate copy. No exception
+ suppresses file exposure, unsafe writes, scan gaps or certificate validity.
+
+ Missing/invalid reports are UNKNOWN. Incomplete or stale coverage is UNKNOWN
+ unless known critical findings remain, in which case security stays CRIT.
+ Output is bounded and escaped, and contains only metadata, never key contents.
+ Metrics count critical/warning findings and sensitive candidate files.
+inventory:
+ One aggregate service is discovered whenever the agent section is present,
+ including a syntactically invalid section. Configure one narrow host rule
+ named Certificate file hygiene for both aggregate services.
