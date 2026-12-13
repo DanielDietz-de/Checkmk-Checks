@@ -261,7 +261,7 @@ def test_known_private_pem_header_preserves_evidence_when_parsing_fails(check):
     assert result(check, data, "scan").state == FakeState.UNKNOWN
     security = result(check, data)
     assert security.state == FakeState.CRIT
-    assert "unassigned_private_key" in security.details
+    assert "private_key_protection_unknown" in security.details
 
 
 @pytest.mark.parametrize("kind,expected,code", [
@@ -595,3 +595,104 @@ def test_report_and_policy_objects_are_not_mutated_by_checks(check):
         assert result(check, data, service, params).state == FakeState.OK
     assert data == original_data
     assert params == original_params
+
+
+@pytest.mark.parametrize("data", [report(), report(candidate()), {"schema_version": 0}])
+def test_both_services_are_discovered_without_file_items_or_findings(check, data):
+    """Both service registrations discover once even on empty or failed data."""
+    section = parsed(check, data)
+    for plugin in (check.check_plugin_certificate_hygiene_scan,
+                   check.check_plugin_certificate_hygiene_findings):
+        services = list(plugin.discovery_function(section))
+        assert len(services) == 1
+        assert services[0].api_type == "Service"
+        assert services[0].args == ()
+        assert len(list(plugin.discovery_function(section))) == 1
+
+
+def test_unknown_key_protection_never_claims_proven_plaintext(check):
+    """Unknown encryption stays distinct while retaining conservative critical state."""
+    file = candidate(encrypted=None, error="private_key_format_unparsed")
+    finding = result(check, report(file))
+    assert finding.state == FakeState.CRIT
+    assert "private_key_protection_unknown" in finding.details
+    assert "private key protection is unknown" in finding.details
+    assert "unencrypted private key" not in finding.details
+    assert check._material_class(file) == "unknown_protection"
+
+
+def test_classification_inventory_distinguishes_public_plain_encrypted_unknown(check):
+    """All files receive a content classification even when public material is OK."""
+    files = [
+        candidate("public_certificate", path="/srv/example/public.crt"),
+        candidate(path="/srv/example/plain.key"),
+        candidate("encrypted_private_key", path="/srv/example/encrypted.key"),
+        candidate(path="/srv/example/unknown.key", encrypted=None, error="unparsed_key"),
+        candidate("container_unknown", path="/srv/example/opaque.pfx"),
+    ]
+    finding = result(check, report(*files))
+    assert "1 certificate-only files; 1 keys without a supplied password; 1 encrypted keys; 1 keys with unknown protection; 1 unresolved files" in finding.details
+    assert "no private key identified in this file" in finding.details
+    for file in files:
+        assert file["path"] in finding.details
+
+
+@pytest.mark.parametrize("sources", [["index"], ["filesystem"], ["index", "filesystem"]])
+def test_findings_from_either_search_source_survive(check, sources):
+    """Search sources are a union, never a requirement for agreement."""
+    file = candidate(discovery_sources=sources)
+    finding = result(check, report(file))
+    assert finding.state == FakeState.CRIT
+    assert finding.details.count("[CRIT] unassigned_private_key") == 1
+    assert "found by " in finding.details
+    for source in sources:
+        assert source in finding.details
+
+
+@pytest.mark.parametrize("sources", [[], ["index", "index"], ["remote"], ["index", "filesystem", "index"], "index"])
+def test_untrusted_search_source_metadata_is_rejected(check, sources):
+    assert "error" in parsed(check, report(candidate(discovery_sources=sources)))
+
+
+@pytest.mark.parametrize("status", ["disabled", "unavailable", "used", "failed"])
+def test_index_status_is_advisory_and_cannot_mask_full_scan_coverage(check, status):
+    data = report()
+    data["scan"]["index"] = {"provider": "plocate", "status": status, "candidates": 4, "inspected": 2}
+    data["scan"]["limits"] = {"max_seconds": 1800, "max_files": 2000000,
+                               "max_candidates": 5000, "max_read_bytes": 8589934592}
+    finding = result(check, data, "scan")
+    assert finding.state == FakeState.OK
+    assert "Advisory priority only" in finding.details
+    assert "8589934592 bytes read budget" in finding.details
+    data["scan"]["complete"] = False
+    assert result(check, data, "scan").state == FakeState.UNKNOWN
+
+
+@pytest.mark.parametrize("change", [
+    {"provider": "external"}, {"status": "complete"}, {"candidates": 2049},
+    {"inspected": 5}, {"candidates": True},
+])
+def test_malformed_index_metadata_fails_closed(check, change):
+    data = report()
+    data["scan"]["index"] = {"provider": "plocate", "status": "used", "candidates": 4, "inspected": 2, **change}
+    assert "error" in parsed(check, data)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("max_seconds", 7201), ("max_files", 10000001),
+    ("max_candidates", 5001), ("max_read_bytes", 68719476737),
+    ("max_seconds", 0), ("max_read_bytes", True),
+])
+def test_effective_budget_metadata_is_bounded(check, key, value):
+    data = report()
+    data["scan"]["limits"] = {"max_seconds": 300, "max_files": 500000,
+                               "max_candidates": 1000, "max_read_bytes": 1073741824, key: value}
+    assert "error" in parsed(check, data)
+
+
+def test_different_paths_with_same_key_are_not_deduplicated_as_search_overlap(check):
+    first = candidate(path="/srv/example/first.key", discovery_sources=["index"])
+    second = candidate(path="/srv/example/second.key", discovery_sources=["filesystem"])
+    finding = result(check, report(first, second))
+    assert finding.details.count("duplicate_key_material") == 2
+    assert first["path"] in finding.details and second["path"] in finding.details

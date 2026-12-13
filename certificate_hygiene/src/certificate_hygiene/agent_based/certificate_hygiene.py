@@ -19,7 +19,7 @@ import unicodedata
 from cmk.agent_based.v2 import AgentSection, CheckPlugin, Metric, Result, Service, State
 
 MAX_SECTION = 4 * 1024 * 1024
-MAX_FILES = 1000
+MAX_FILES = 5000
 KINDS = {
     "public_certificate", "private_key", "encrypted_private_key",
     "container_private", "container_unknown", "unparsed_certificate",
@@ -159,6 +159,10 @@ def _file(raw):
         ],
         "error": None,
     }
+    sources = _list(value.get("discovery_sources", ["filesystem"]), "discovery sources", 2)
+    if not sources or any(item not in {"index", "filesystem"} for item in sources) or len(set(sources)) != len(sources):
+        raise ValueError("Invalid discovery sources")
+    result["discovery_sources"] = sorted(sources)
     # Fact contradictions cannot downgrade key material to a harmless public file.
     if kind == "public_certificate" and (result["private_key"] is not False or result["key_fingerprints"] or result["is_ca_key"] is True):
         raise ValueError("Inconsistent public certificate facts")
@@ -179,6 +183,35 @@ def _file(raw):
         if not re.fullmatch(r"[A-Za-z0-9_.: -]+", error):
             raise ValueError("Invalid error code")
         result["error"] = error
+    return result
+
+
+def _index_metadata(raw):
+    """Validate optional advisory index facts without trusting them as coverage."""
+    value = _mapping(raw, "index")
+    if value.get("provider") not in {"none", "locate", "plocate", "windows_search"}:
+        raise ValueError("Invalid index provider")
+    if value.get("status") not in {"disabled", "unavailable", "used", "failed"}:
+        raise ValueError("Invalid index status")
+    candidates = _integer(value.get("candidates"), "index candidates", 2048)
+    inspected = _integer(value.get("inspected"), "index inspected", 2048)
+    if inspected > candidates:
+        raise ValueError("Inconsistent index counters")
+    return {"provider": value["provider"], "status": value["status"],
+            "candidates": candidates, "inspected": inspected}
+
+
+def _scan_limits(raw):
+    """Keep the effective host budgets visible; old collectors may omit them."""
+    value = _mapping(raw, "scan limits")
+    ceilings = {"max_seconds": 7200, "max_files": 10000000,
+                "max_candidates": 5000, "max_read_bytes": 68719476736}
+    result = {}
+    for key, maximum in ceilings.items():
+        number = _integer(value.get(key), key, maximum)
+        if number < 1:
+            raise ValueError("Invalid " + key)
+        result[key] = number
     return result
 
 
@@ -211,6 +244,10 @@ def _payload(raw):
         if not re.fullmatch(r"[A-Za-z0-9_.: -]+", code):
             raise ValueError("Invalid scan error code")
         clean["errors"].append({"code": code, "path": _string(entry.get("path", ""), "error path")})
+    if "index" in scan:
+        clean["index"] = _index_metadata(scan["index"])
+    if "limits" in scan:
+        clean["limits"] = _scan_limits(scan["limits"])
     files = [_file(x) for x in _list(value.get("files"), "files", MAX_FILES)]
     if len({x["path"] for x in files}) != len(files):
         raise ValueError("Duplicate file paths")
@@ -360,7 +397,11 @@ def _findings(section, policy, now):
         if record["error"]:
             add(1, "inspection_failed", path, "candidate could not be fully inspected: " + record["error"])
         if kind == "private_key" and not approval and not declared:
-            add(2, "unassigned_private_key", path, "unencrypted private key has no declared file use or valid exact-file approval")
+            if record["encrypted"] is False:
+                add(2, "unassigned_private_key", path, "private key is accessible without a supplied password; no declared file use or valid exact-file approval")
+            else:
+                add(2, "private_key_protection_unknown", path,
+                    "private key protection is unknown; no declared file use or valid exact-file approval")
         elif kind == "encrypted_private_key" and not approval and not declared:
             add(1, "unassigned_encrypted_key", path, "encrypted private key has no declared file use or valid exact-file approval")
         elif kind == "container_private" and not approval:
@@ -414,6 +455,35 @@ def _findings(section, policy, now):
     return findings
 
 
+def _material_class(record):
+    """Distinguish public-only evidence from proven or unknown key protection."""
+    if record["private_key"] is True:
+        if record["encrypted"] is True:
+            return "encrypted_key"
+        if record["encrypted"] is False:
+            return "unprotected_key"
+        return "unknown_protection"
+    if record["kind"] == "public_certificate" and not record["error"]:
+        return "certificate_only"
+    return "unresolved"
+
+
+def _material_description(record):
+    """Describe observed file contents without inferring an absent separate key."""
+    labels = {
+        "certificate_only": "public certificate(s); no private key identified in this file",
+        "encrypted_key": "encrypted private key; password strength is not assessed",
+        "unprotected_key": "private key accessible without a supplied password",
+        "unknown_protection": "private key identified; encryption/protection is unknown",
+        "unresolved": "contents/protection unresolved",
+    }
+    label = labels[_material_class(record)]
+    if record["error"]:
+        label += "; incomplete inspection: " + record["error"]
+    label += "; found by " + ", ".join(record.get("discovery_sources", ["filesystem"]))
+    return label
+
+
 def discover_certificate_hygiene(section):
     """Keep both aggregate services present even on an initial collection failure."""
     yield Service()
@@ -443,6 +513,15 @@ def check_certificate_hygiene_scan(params, section):
         (scan["content_scan_bytes"], scan["max_file_size"], scan["skipped_files"]),
         "Completion covers the declared regular-file scope, not archives, offline disks or arbitrary embedded secrets.",
     ]
+    if "limits" in scan:
+        limits = scan["limits"]
+        details.append("Effective budgets: %d seconds; %d files; %d candidates; %d bytes read budget" %
+                       (limits["max_seconds"], limits["max_files"], limits["max_candidates"], limits["max_read_bytes"]))
+    details.append("Read volume: %d bytes" % scan["total_read_bytes"])
+    if "index" in scan:
+        index = scan["index"]
+        details.append("Filename index: %s (%s); %d hints, %d inspected. Advisory priority only; full filesystem traversal remains required." %
+                       (index["provider"], index["status"], index["candidates"], index["inspected"]))
     details += [_display(x["code"]) + ": " + _display(x["path"]) for x in scan["errors"][:policy["max_details"]]]
     yield Result(state=state, summary=summary, details="\n".join(details))
     yield Metric("certificate_scan_age", age)
@@ -450,6 +529,7 @@ def check_certificate_hygiene_scan(params, section):
     yield Metric("certificate_scanned_files", scan["scanned_files"])
     yield Metric("certificate_scan_errors", scan["error_count"])
     yield Metric("certificate_candidate_files", len(section["files"]))
+    yield Metric("certificate_scan_read_bytes", scan["total_read_bytes"])
 
 
 def check_certificate_hygiene_findings(params, section):
@@ -477,20 +557,39 @@ def check_certificate_hygiene_findings(params, section):
     if policy_error:
         summary += "; invalid policy"
     findings.sort(key=lambda x: (-x["state"], x["path"], x["code"]))
+    by_path = {record["path"]: record for record in section["files"]}
+    shown_findings = findings[:policy["max_details"]]
     details = [
-        "[%s] %s: %s — %s" % ("CRIT" if item["state"] == 2 else "WARN", item["code"],
-                              _display(item["path"]), _display(item["message"], 600))
-        for item in findings[:policy["max_details"]]
+        "[%s] %s: %s — %s%s" % ("CRIT" if item["state"] == 2 else "WARN", item["code"],
+                                _display(item["path"]), _display(item["message"], 600),
+                                "; found by " + ", ".join(by_path[item["path"]]["discovery_sources"])
+                                if item["path"] in by_path else "")
+        for item in shown_findings
     ]
     if len(findings) > policy["max_details"]:
         details.append("%d further findings; increase detail limit or inspect host metadata." % (len(findings) - policy["max_details"]))
     if not findings:
         details.append("No policy findings in the observed scope. This is not a claim that the entire host contains no key material.")
+    material = {name: 0 for name in ("certificate_only", "unprotected_key", "encrypted_key", "unknown_protection", "unresolved")}
+    for record in section["files"]:
+        material[_material_class(record)] += 1
+    details.append("Material: %d certificate-only files; %d keys without a supplied password; %d encrypted keys; %d keys with unknown protection; %d unresolved files" %
+                   tuple(material[name] for name in material))
+    shown_paths = {item["path"] for item in shown_findings}
+    inventory = sorted((record for record in section["files"] if record["path"] not in shown_paths),
+                       key=lambda record: (not _sensitive(record), record["path"]))
+    remaining_details = max(0, policy["max_details"] - len(shown_findings))
+    details.extend("File: %s — %s" % (_display(record["path"]), _display(_material_description(record), 600))
+                   for record in inventory[:remaining_details])
+    if len(inventory) > remaining_details:
+        details.append("%d additional file classifications omitted by the detail limit." % (len(inventory) - remaining_details))
     details.extend("Coverage: " + reason for reason in reasons)
     yield Result(state=state, summary=summary, details="\n".join(details))
     yield Metric("certificate_critical_findings", critical)
     yield Metric("certificate_warning_findings", warnings)
     yield Metric("certificate_sensitive_files", sum(_sensitive(x) for x in section["files"]))
+    for name, count in material.items():
+        yield Metric("certificate_material_" + name, count)
 
 
 agent_section_certificate_hygiene = AgentSection(

@@ -16,7 +16,7 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE.parent
-COLLECTOR = PACKAGE / "src/agents/plugins/mk_certificate_hygiene.ps1"
+COLLECTOR = PACKAGE / "src/agents/windows/plugins/mk_certificate_hygiene.ps1"
 NATIVE_TEST = PACKAGE / "tests/Test-CertificateHygiene.ps1"
 CONFIG = PACKAGE / "src/agents/config/certificate_hygiene.windows.json"
 WORKFLOW = ROOT / ".github/workflows/certificate-hygiene-windows-ci.yml"
@@ -27,6 +27,7 @@ def test_windows_defaults_are_bounded_and_do_not_grant_broad_trust():
     assert config["roots"] is None
     assert config["excluded_paths"] == []
     assert config["known_used_files"] == []
+    assert config["use_index_hints"] is False
     assert set(config["trusted_sids"]) == {"S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
     assert 0 < config["max_seconds"] <= 300
     assert 0 < config["max_files"] <= 500_000
@@ -129,14 +130,32 @@ def test_portable_parser_and_real_certificate_behavior_when_runtime_available():
 
 
 def test_windows_launcher_uses_fixed_binary_and_reports_missing_runtime():
-    launcher = (PACKAGE / "src/agents/plugins/mk_certificate_hygiene.cmd").read_text(encoding="utf-8")
+    launcher = (PACKAGE / "src/agents/windows/plugins/mk_certificate_hygiene.cmd").read_text(encoding="utf-8")
     assert "ProgramW6432" in launcher and "ProgramFiles" in launcher
     assert "DisableDelayedExpansion" in launcher
     assert "-NoLogo -NoProfile -NonInteractive -File" in launcher
     assert "ExecutionPolicy" not in launcher
+    assert r"%ProgramData%\checkmk\agent\bin\mk_certificate_hygiene.ps1" in launcher
+    assert r'-ConfigPath "%ProgramData%\checkmk\agent\config\certificate_hygiene.windows.json"' in launcher
     assert "exit /b %ERRORLEVEL%" in launcher
     error_line = next(line[5:] for line in launcher.splitlines() if line.startswith("echo {"))
-    report = json.loads(error_line)
+    report = json.loads(error_line.replace("%CERT_HYGIENE_ERROR%", "pwsh7_unavailable"))
     assert report["scan"]["complete"] is False
     assert report["scan"]["errors"][0]["code"] == "pwsh7_unavailable"
     assert report["files"] == []
+    assert 'set "CERT_HYGIENE_ERROR=collector_script_unavailable"' in launcher
+    assert 'if not exist "%CERT_HYGIENE_SCRIPT%" goto :script_missing' in launcher
+
+
+def test_optional_index_adapter_has_fixed_local_query_and_timeouts():
+    source = COLLECTOR.read_text(encoding="utf-8")
+    assert "$connection.Mode=1" in source
+    assert "$connection.ConnectionTimeout=5" in source
+    assert "$connection.CommandTimeout=5" in source
+    assert "SELECT TOP 2048 System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:'" in source
+    assert "$examined -lt 2048" in source
+    assert "Test-HygieneHintScope $hint $roots $Configuration.excluded_paths" in source
+    assert "file_changed_between_sources" in source
+    assert "discovery_sources" in source
+    for mutation in ("Start-Service", "Set-Service", "Search.Manager", "Reindex", "ResetIndex"):
+        assert mutation not in source

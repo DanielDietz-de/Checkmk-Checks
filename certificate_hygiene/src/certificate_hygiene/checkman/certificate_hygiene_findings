@@ -8,7 +8,8 @@ description:
  Public certificates are not secrets. A store match does not establish that a
  file is used, and does not approve an exported private key or PFX copy.
 
- Unassigned unencrypted private keys, readable private-key containers without
+ Unassigned private keys accessible without a supplied password, private keys
+ with unknown protection and no declared use/approval, readable containers without
  exact-file approval, exposed sensitive files, replaceable candidates and
  confirmed CA private keys without CA-role approval are CRIT. Encrypted
  unassigned keys, unverified containers, duplicate private material and legacy
@@ -24,7 +25,19 @@ description:
  Missing/invalid reports are UNKNOWN. Incomplete or stale coverage is UNKNOWN
  unless known critical findings remain, in which case security stays CRIT.
  Output is bounded and escaped, and contains only metadata, never key contents.
- Metrics count critical/warning findings and sensitive candidate files.
+ Metrics count critical/warning findings, sensitive candidate files and each
+ material class: certificate-only, accessible without a supplied password,
+ encrypted key, private key with unknown protection and unresolved candidate.
+ Certificate-only means no private key identified in this file; it does not
+ establish that no separate key exists. Encryption envelopes do not establish
+ password strength. Malformed private-key evidence never becomes harmless
+ public-only material.
+
+ Optional filename-index and filesystem findings are combined as a union.
+ A file found by either source is retained; overlapping paths are represented
+ once with both discovery sources. The same key at different paths remains
+ duplicate material. Changes between source observations invalidate approvals
+ and retain confirmed risk with an explicit incomplete-inspection finding.
 inventory:
  One aggregate service is discovered whenever the agent section is present,
  including a syntactically invalid section. Configure one narrow host rule

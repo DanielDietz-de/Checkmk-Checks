@@ -2,8 +2,8 @@
 <#
 .SYNOPSIS
 Read-only certificate-file and private-key inventory for Checkmk.
-The 300-second deadline is cooperative; configure the Checkmk process timeout
-(360 seconds) as the mandatory outer watchdog for native filesystem/crypto calls.
+The scan deadline is cooperative; configure the Checkmk process timeout
+(max_seconds + 60 seconds) as the mandatory outer watchdog for native calls.
 .DESCRIPTION
 Runs on monitored Windows hosts under SYSTEM or a suitable administrator.
 Only bounded metadata is emitted. Private-key material is never exported,
@@ -17,7 +17,7 @@ param([string]$ConfigPath = "$env:ProgramData\checkmk\agent\config\certificate_h
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
-$script:CertificateHygieneVersion = '1.0.0'
+$script:CertificateHygieneVersion = '1.1.0'
 
 function Initialize-CertificateHygieneNative {
     <# Constant Windows adapter: all opens reject reparse points, ACLs bind to handles. #>
@@ -180,6 +180,11 @@ function New-HygieneReport {
             duration_seconds = 0.0; errors = [Collections.Generic.List[object]]::new()
             limit_reached = $false; content_scan_bytes = $Configuration.content_scan_bytes
             max_file_size = $Configuration.max_file_size; total_read_bytes = [int64]0
+            limits = [ordered]@{
+                max_seconds=$Configuration.max_seconds; max_files=$Configuration.max_files
+                max_candidates=$Configuration.max_candidates; max_read_bytes=$Configuration.max_read_bytes
+            }
+            index = [ordered]@{provider='none'; status='disabled'; candidates=0; inspected=0}
         }
         files = [Collections.Generic.List[object]]::new()
     }
@@ -202,7 +207,7 @@ function Get-HygieneDefaults {
         trusted_sids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
         max_seconds = 300; max_files = 500000; max_candidates = 1000
         max_file_size = 2097152; content_scan_bytes = 65536
-        max_read_bytes = [int64]1073741824
+        max_read_bytes = [int64]1073741824; use_index_hints = $false
     }
 }
 
@@ -294,13 +299,16 @@ function Get-HygienePermissions {
 
 function Read-HygieneConfiguration {
     <# Load bounded declarative JSON only after checking ownership, DACL and path. #>
-    param([string]$Path)
+    param([string]$Path, [switch]$Required)
     $cfg = Get-HygieneDefaults
     if (-not (Test-HygieneLocalPath $Path)) { throw 'configuration_path_invalid' }
     $stream=$null
     try { $stream=[CertificateHygiene.NativeFile]::OpenLocalRegular($Path) }
     catch {
-        if ($_.Exception -is [IO.FileNotFoundException] -or $_.Exception.InnerException -is [IO.FileNotFoundException]) { return $cfg }
+        if ($_.Exception -is [IO.FileNotFoundException] -or $_.Exception.InnerException -is [IO.FileNotFoundException]) {
+            if ($Required) { throw 'configuration_missing' }
+            return $cfg
+        }
         throw 'configuration_open_failed'
     }
     try {
@@ -310,16 +318,22 @@ function Read-HygieneConfiguration {
         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true, 4096, $true)
         try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $stream.Dispose() }
-    $value = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+    return ConvertTo-HygieneConfiguration (ConvertFrom-Json -InputObject $raw -ErrorAction Stop)
+}
+
+function ConvertTo-HygieneConfiguration {
+    <# Validate declarative data independently from the protected-file boundary. #>
+    param([object]$Value)
+    $cfg=Get-HygieneDefaults
     if ($null -eq $value -or $value -is [array] -or $value -is [string]) { throw 'configuration_object_required' }
     foreach ($property in $value.PSObject.Properties) {
         if (-not $cfg.ContainsKey($property.Name)) { throw 'configuration_unknown_key' }
         $cfg[$property.Name] = $property.Value
     }
     $bounds = @{
-        max_seconds=@(1,3600); max_files=@(1,2000000); max_candidates=@(1,1000)
+        max_seconds=@(1,7200); max_files=@(1,10000000); max_candidates=@(1,5000)
         max_file_size=@(1024,2097152); content_scan_bytes=@(1024,65536)
-        max_read_bytes=@(1024,4294967296)
+        max_read_bytes=@(1024,68719476736)
     }
     foreach ($name in $bounds.Keys) {
         $v = $cfg[$name]
@@ -329,6 +343,7 @@ function Read-HygieneConfiguration {
             throw 'configuration_numeric_bounds'
         }
     }
+    if ($cfg.use_index_hints -isnot [bool]) { throw 'configuration_index_mode' }
     if ($cfg.content_scan_bytes -gt $cfg.max_file_size) { throw 'configuration_content_bound' }
     if ($null -ne $cfg.roots) {
         if ($cfg.roots -isnot [array] -or $cfg.roots.Count -lt 1 -or $cfg.roots.Count -gt 64) { throw 'configuration_roots' }
@@ -635,35 +650,101 @@ function Get-HygieneDerKeyKind {
         }
         if ($first.Tag -eq 48 -and $second.Tag -eq 4 -and $second.End -eq $root.End) {
             $oid=Read-HygieneDerElement $Bytes $first.Content
-            if ($oid.Tag -eq 6 -and $oid.Length -ge 9) {
+            if ($oid.Tag -eq 6 -and $oid.Length -ge 9 -and $oid.End -lt $first.End -and $second.Length -gt 0) {
+                $parameters=Read-HygieneDerElement $Bytes $oid.End
+                if ($parameters.Tag -ne 48 -or $parameters.End -ne $first.End -or $parameters.Length -eq 0) { return '' }
                 $hex=[BitConverter]::ToString($Bytes, $oid.Content, $oid.Length)
-                if ($hex -match '^2A-86-48-86-F7-0D-01-(05|0C)-') { return 'encrypted' }
+                if ($hex -match '^2A-86-48-86-F7-0D-01-(?:05-(?:01|03|04|06|0A|0B|0D)|0C-01-0[1-6])$') { return 'encrypted' }
             }
         }
     } catch { return '' }
     return ''
 }
 
+function Read-HygieneSshField {
+    <# Return a bounded offset/length view without copying any private payload. #>
+    param([byte[]]$Bytes, [ref]$Offset)
+    $at=[int]$Offset.Value
+    if ($at -lt 0 -or $at+4 -gt $Bytes.Length) { throw 'truncated_openssh_field' }
+    $length=([int64]$Bytes[$at]*16777216)+([int64]$Bytes[$at+1]*65536)+([int64]$Bytes[$at+2]*256)+$Bytes[$at+3]
+    if ($length -gt $Bytes.Length-$at-4) { throw 'invalid_openssh_field' }
+    $Offset.Value=$at+4+[int]$length
+    return @{content=$at+4; length=[int]$length}
+}
+
+function Get-HygieneOpenSshEncryption {
+    <# Inspect the full outer cipher/KDF envelope; do not derive or export keys. #>
+    param([byte[]]$Bytes)
+    $magic=[byte[]]([Text.Encoding]::ASCII.GetBytes('openssh-key-v1')+@(0))
+    if ($Bytes.Length -lt $magic.Length+4) { throw 'invalid_openssh_header' }
+    for ($n=0; $n -lt $magic.Length; $n++) { if ($Bytes[$n] -ne $magic[$n]) { throw 'invalid_openssh_magic' } }
+    $at=$magic.Length
+    $cipherField=Read-HygieneSshField $Bytes ([ref]$at)
+    $kdfField=Read-HygieneSshField $Bytes ([ref]$at)
+    $options=Read-HygieneSshField $Bytes ([ref]$at)
+    if ($cipherField.length -lt 1 -or $cipherField.length -gt 64 -or
+        $kdfField.length -lt 1 -or $kdfField.length -gt 64 -or $options.length -gt 1024 -or $at+4 -gt $Bytes.Length) {
+        throw 'invalid_openssh_parameters'
+    }
+    $cipher=[Text.Encoding]::ASCII.GetString($Bytes,$cipherField.content,$cipherField.length)
+    $kdf=[Text.Encoding]::ASCII.GetString($Bytes,$kdfField.content,$kdfField.length)
+    $count=([int64]$Bytes[$at]*16777216)+([int64]$Bytes[$at+1]*65536)+([int64]$Bytes[$at+2]*256)+$Bytes[$at+3]
+    $at+=4
+    if ($count -lt 1 -or $count -gt 128) { throw 'invalid_openssh_key_count' }
+    for ($n=0; $n -lt $count; $n++) {
+        $publicField=Read-HygieneSshField $Bytes ([ref]$at)
+        if ($publicField.length -eq 0) { throw 'empty_openssh_public_key' }
+    }
+    $privateField=Read-HygieneSshField $Bytes ([ref]$at)
+    if ($at -ne $Bytes.Length -or $privateField.length -lt 8) { throw 'invalid_openssh_private_payload' }
+    if ($cipher -eq 'none') {
+        if ($kdf -ne 'none' -or $options.length -ne 0) { throw 'inconsistent_openssh_protection' }
+        for ($n=0; $n -lt 4; $n++) {
+            if ($Bytes[$privateField.content+$n] -ne $Bytes[$privateField.content+4+$n]) { throw 'invalid_openssh_checkints' }
+        }
+        return $false
+    }
+    if ($cipher -notin @('aes128-cbc','aes192-cbc','aes256-cbc','aes128-ctr','aes192-ctr','aes256-ctr',
+        'aes128-gcm@openssh.com','aes256-gcm@openssh.com','chacha20-poly1305@openssh.com') -or $kdf -ne 'bcrypt') {
+        throw 'unsupported_openssh_protection'
+    }
+    $optionsAt=$options.content
+    $salt=Read-HygieneSshField $Bytes ([ref]$optionsAt)
+    if ($salt.length -lt 1 -or $salt.length -gt 256 -or $optionsAt+4 -ne $options.content+$options.length) {
+        throw 'invalid_openssh_kdf'
+    }
+    $rounds=([int64]$Bytes[$optionsAt]*16777216)+([int64]$Bytes[$optionsAt+1]*65536)+([int64]$Bytes[$optionsAt+2]*256)+$Bytes[$optionsAt+3]
+    if ($rounds -lt 1) { throw 'invalid_openssh_rounds' }
+    return $true
+}
+
 function Get-HygienePemKeyEncryption {
-    <# Parse only public envelope metadata, including the OpenSSH cipher name. #>
+    <# Recognize supported encryption envelopes; an asserted label is insufficient. #>
     param([string]$Label, [string]$Body)
-    $legacyEncrypted=$Body -match '(?im)^\s*Proc-Type:\s*4,ENCRYPTED\s*$'
-    $payload=($Body -replace '(?im)^\s*(Proc-Type|DEK-Info):[^\r\n]*','') -replace '\s',''
+    if ($Label -notin @('PRIVATE KEY','RSA PRIVATE KEY','EC PRIVATE KEY','DSA PRIVATE KEY',
+        'ENCRYPTED PRIVATE KEY','OPENSSH PRIVATE KEY')) { throw 'unsupported_private_key_label' }
+    $legacyEncrypted=$Body -match '(?im)^[ \t]*Proc-Type:[ \t]*4,[ \t]*ENCRYPTED[ \t]*$'
+    $legacyHeader=$Body -match '(?im)^[ \t]*(Proc-Type|DEK-Info):'
+    $payload=($Body -replace '(?im)^[ \t]*(Proc-Type|DEK-Info):[^\r\n]*','') -replace '\s',''
     $decoded=[Convert]::FromBase64String($payload)
     try {
         if ($decoded.Length -eq 0) { throw 'empty_key_body' }
-        if ($Label -eq 'OPENSSH PRIVATE KEY') {
-            $magic=[Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
-            if ($decoded.Length -lt $magic.Length+4) { throw 'invalid_openssh_header' }
-            for ($n=0; $n -lt $magic.Length; $n++) { if ($decoded[$n] -ne $magic[$n]) { throw 'invalid_openssh_magic' } }
-            $at=$magic.Length
-            $length=([int64]$decoded[$at]*16777216)+([int64]$decoded[$at+1]*65536)+([int64]$decoded[$at+2]*256)+$decoded[$at+3]
-            if ($length -lt 1 -or $length -gt 64 -or $at+4+$length -gt $decoded.Length) { throw 'invalid_openssh_cipher' }
-            $cipher=[Text.Encoding]::ASCII.GetString($decoded,$at+4,[int]$length)
-            if ($cipher -notmatch '^[a-zA-Z0-9@._+-]+$') { throw 'invalid_openssh_cipher' }
-            return $cipher -ne 'none'
+        if ($Label -eq 'OPENSSH PRIVATE KEY') { return Get-HygieneOpenSshEncryption $decoded }
+        if ($Label -eq 'ENCRYPTED PRIVATE KEY') {
+            if ($legacyHeader -or (Get-HygieneDerKeyKind $decoded) -ne 'encrypted') { throw 'invalid_encrypted_private_envelope' }
+            return $true
         }
-        if ($Label -eq 'ENCRYPTED PRIVATE KEY' -or $legacyEncrypted) { return $true }
+        if ($legacyHeader) {
+            $dek=[regex]::Matches($Body,'(?im)^[ \t]*DEK-Info:[ \t]*(?<cipher>AES-(?:128|192|256)-CBC|DES-EDE3-CBC|DES-CBC),(?<iv>[A-Fa-f0-9]+)[ \t]*$')
+            if (-not $legacyEncrypted -or $dek.Count -ne 1 -or (Get-HygieneDerKeyKind $decoded) -ne '') {
+                throw 'invalid_legacy_private_envelope'
+            }
+            $block=if ($dek[0].Groups['cipher'].Value.StartsWith('AES-')) { 16 } else { 8 }
+            if ($dek[0].Groups['iv'].Length -ne $block*2 -or $decoded.Length % $block -ne 0) {
+                throw 'invalid_legacy_cipher_parameters'
+            }
+            return $true
+        }
         if ((Get-HygieneDerKeyKind $decoded) -ne 'plain') { throw 'invalid_private_key_envelope' }
         return $false
     } finally { [Array]::Clear($decoded,0,$decoded.Length) }
@@ -718,7 +799,7 @@ function Set-HygienePrivateHeaderEvidence {
     <# Preserve observed private material when a complete read/parse is unavailable. #>
     param([object]$Record,[byte[]]$Prefix)
     if ($null -eq $Prefix -or $Prefix.Length -eq 0 -or $Record.private_key -eq $true) { return }
-    $pattern='-----BEGIN (?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY-----'
+    $pattern='-----BEGIN (?:[A-Z0-9 ]{1,28} )?PRIVATE KEY-----'
     if ([regex]::IsMatch([Text.Encoding]::ASCII.GetString($Prefix),$pattern,
         [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1))) {
         $Record.private_key=$true; $Record.encrypted=$null
@@ -737,9 +818,9 @@ function ConvertFrom-HygieneMaterial {
     $text = [Text.Encoding]::ASCII.GetString($Bytes)
     $pattern = '(?s)-----BEGIN (?<label>[A-Z0-9 ]{1,40})-----(?<body>.*?)-----END \k<label>-----'
     $pem = [regex]::new($pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant, [timespan]::FromSeconds(1))
-    $privatePattern='(?s)(?=-----BEGIN (?<label>(?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY)-----(?<body>.*?)-----END \k<label>-----)'
+    $privatePattern='(?s)(?=-----BEGIN (?<label>(?:[A-Z0-9 ]{1,28} )?PRIVATE KEY)-----(?<body>.*?)-----END \k<label>-----)'
     $privatePem=[regex]::new($privatePattern,[Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1))
-    $privateHeaderPattern='-----BEGIN (?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY-----'
+    $privateHeaderPattern='-----BEGIN (?:[A-Z0-9 ]{1,28} )?PRIVATE KEY-----'
     $privateHeaderCount=[regex]::Matches($text,$privateHeaderPattern,
         [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1)).Count
     $private = $privateHeaderCount -gt 0
@@ -909,10 +990,160 @@ function Get-HygieneRoots {
     return @($roots)
 }
 
+function New-HygieneSearchConnection {
+    <# Create only the local read-only Windows Search OLE DB connection. #>
+    $connection=New-Object -ComObject ADODB.Connection
+    $connection.Mode=1
+    $connection.ConnectionTimeout=5
+    $connection.CommandTimeout=5
+    return $connection
+}
+
+function Get-HygieneSearchHints {
+    <# An optional stale index only prioritizes paths; it never proves coverage.
+       The provider timeouts are cooperative; the agent is the outer watchdog. #>
+    param([hashtable]$Configuration,[object]$Report)
+    $paths=[Collections.Generic.List[string]]::new()
+    if (-not $Configuration.use_index_hints) { return ,$paths }
+    $Report.scan.index.provider='windows_search'
+    $Report.scan.index.status='unavailable'
+    try {
+        $service=Get-Service -Name WSearch -ErrorAction Stop
+        if ($service.Status -ne 'Running') { return ,$paths }
+    } catch { return ,$paths }
+    $connection=$null; $rows=$null
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    try {
+        $connection=New-HygieneSearchConnection
+        $connection.Open("Provider=Search.CollatorDSO.1;Extended Properties='Application=Windows';")
+        # No configured path, user value, host name or password enters this query.
+        $query="SELECT TOP 2048 System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND "+
+            "(System.FileExtension IN ('.cer','.crt','.pem','.der','.key','.pfx','.p12','.pkcs12','.p7b','.p7c','.jks','.jceks','.keystore','.bks') "+
+            "OR System.FileName LIKE '%.key.%' OR System.FileName LIKE '%.pfx.%' OR System.FileName LIKE '%.p12.%' OR System.FileName LIKE '%.pem.%')"
+        if ($watch.Elapsed.TotalSeconds -ge 5) { throw 'index_timeout' }
+        $rows=$connection.Execute($query)
+        $examined=0
+        while (-not $rows.EOF -and $examined -lt 2048) {
+            if ($watch.Elapsed.TotalSeconds -ge 5) { throw 'index_timeout' }
+            $examined++
+            $path=$rows.Fields.Item('System.ItemPathDisplay').Value
+            if ($path -is [string] -and (Test-HygieneLocalPath $path)) { $paths.Add($path) }
+            $rows.MoveNext()
+        }
+        $Report.scan.index.status='used'
+        $Report.scan.index.candidates=$paths.Count
+    } catch {
+        # The complete filesystem walk remains authoritative when an optional
+        # service/provider/index is absent, stale, malformed or unavailable.
+        $paths.Clear(); $Report.scan.index.status='failed'
+    } finally {
+        if ($null -ne $rows) {
+            try { $rows.Close() } catch { $Report.scan.index.status='failed' }
+            if ([Runtime.InteropServices.Marshal]::IsComObject($rows)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($rows) }
+        }
+        if ($null -ne $connection) {
+            try { $connection.Close() } catch { $Report.scan.index.status='failed' }
+            if ([Runtime.InteropServices.Marshal]::IsComObject($connection)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($connection) }
+        }
+    }
+    return ,$paths
+}
+
+function Test-HygieneHintScope {
+    <# Revalidate each untrusted index path against current local roots/exclusions. #>
+    param([string]$Path,[string[]]$Roots,[string[]]$Exclusions)
+    if (-not (Test-HygieneLocalPath $Path) -or $Path.IndexOfAny([char[]]@(1,2,3,4,5,6,7,8,9,11,12,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,127)) -ge 0) { return $false }
+    try { $normalized=[IO.Path]::GetFullPath($Path) } catch { return $false }
+    if (Test-HygieneExcluded $normalized $Exclusions) { return $false }
+    foreach ($root in $Roots) {
+        $prefix=$root.TrimEnd('\')
+        if ($normalized.StartsWith($prefix+'\',[StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Add-HygieneCollectedRecord {
+    <# Canonical paths form an OR union; confirmed facts merge even with equal hashes. #>
+    param([object]$Record,[object]$Report,[ref]$CertificateCount,[ref]$RecordBytes,
+        [Collections.Generic.Dictionary[string,object]]$RecordsByPath,[string]$Source)
+    $Record['discovery_sources']=@($Source)
+    $previous=$null; $oldCertificates=0; $oldBytes=0
+    if ($RecordsByPath.TryGetValue($Record.path,[ref]$previous)) {
+        $oldCertificates=$previous.certificates.Count
+        $oldBytes=(ConvertTo-HygieneAsciiJson $previous).Length
+        $sources=@(@($previous.discovery_sources)+@($Source) | Select-Object -Unique)
+        $changed=$null -eq $Record.sha256 -or $null -eq $previous.sha256 -or $Record.sha256 -ne $previous.sha256 -or
+            $Record.permissions -ne $previous.permissions -or $Record.writable -ne $previous.writable
+        # A previous parser failure is not negative evidence. Later confirmed
+        # keys must survive even when both observations have the same file hash.
+        $wasPrivate=$previous.private_key -eq $true -or $Record.private_key -eq $true
+        $plain=($previous.private_key -eq $true -and $previous.encrypted -eq $false) -or
+            ($Record.private_key -eq $true -and $Record.encrypted -eq $false)
+        $allPublic=$previous.private_key -eq $false -and $Record.private_key -eq $false
+        $allProtected=$previous.private_key -eq $true -and $previous.encrypted -eq $true -and
+            $Record.private_key -eq $true -and $Record.encrypted -eq $true
+        $container=$previous.kind -in @('container_private','container_unknown') -or
+            $Record.kind -in @('container_private','container_unknown')
+        $previous.private_key=if ($wasPrivate) { $true } elseif ($allPublic -and -not $changed) { $false } else { $null }
+        $previous.encrypted=if ($plain) { $false } elseif ($allProtected -and -not $changed) { $true }
+            elseif ($allPublic -and -not $changed) { $false } else { $null }
+        $previous.kind=if ($wasPrivate -and $container) { 'container_private' }
+            elseif ($wasPrivate -and $previous.encrypted -eq $true) { 'encrypted_private_key' }
+            elseif ($wasPrivate) { 'private_key' } elseif ($container) { 'container_unknown' }
+            elseif ($allPublic -and -not $changed) { 'public_certificate' } else { 'unparsed_certificate' }
+        $previous.is_ca_key=if ($previous.is_ca_key -eq $true -or $Record.is_ca_key -eq $true) { $true }
+            elseif ($previous.is_ca_key -eq $false -and $Record.is_ca_key -eq $false -and -not $changed) { $false } else { $null }
+        $previous.writable=$previous.writable -or $Record.writable
+        $previous.permissions=if ($previous.permissions -eq 'exposed' -or $Record.permissions -eq 'exposed') { 'exposed' }
+            elseif ($previous.permissions -eq 'unknown' -or $Record.permissions -eq 'unknown' -or $changed) { 'unknown' } else { 'restricted' }
+        $previous.permission_details=@(@($previous.permission_details)+@($Record.permission_details) | Select-Object -Unique -First 20)
+        $previous.references=@(@($previous.references)+@($Record.references) | Select-Object -Unique -First 20)
+        $previous.installed_match=if ($previous.installed_match -eq $true -or $Record.installed_match -eq $true) { $true }
+            elseif ($previous.installed_match -eq $false -and $Record.installed_match -eq $false) { $false } else { $null }
+        if ($changed) {
+            $previous.sha256=$null; $previous.error='file_changed_between_sources'
+            Add-HygieneError $Report 'file_changed_between_sources' $previous.path
+        } elseif ($null -ne $Record.error -and $null -eq $previous.error) { $previous.error=$Record.error }
+        $keys=@(@($previous.key_fingerprints)+@($Record.key_fingerprints) | Select-Object -Unique)
+        if ($keys.Count -gt 128) {
+            $keys=@($keys | Select-Object -First 128)
+            $previous.error='key_identity_limit'
+            Add-HygieneError $Report 'key_identity_limit' $previous.path
+        }
+        $previous.key_fingerprints=$keys
+        $certificateIds=[Collections.Generic.HashSet[string]]::new()
+        $certificates=[Collections.Generic.List[object]]::new()
+        foreach ($cert in @($previous.certificates)+@($Record.certificates)) {
+            if ($certificateIds.Add($cert.fingerprint)) { $certificates.Add($cert) }
+        }
+        $previous.certificates=@($certificates.ToArray())
+        $previous.discovery_sources=$sources
+        $Record=$previous
+    }
+    if ($Record.certificates.Count -gt 512) {
+        $Record.certificates=@($Record.certificates | Select-Object -First 512)
+        $Record.error='certificate_metadata_limit'
+        Add-HygieneError $Report 'certificate_metadata_limit' $Record.path
+    }
+    $remaining=[math]::Max(0,10000-$CertificateCount.Value+$oldCertificates)
+    if ($Record.certificates.Count -gt $remaining) {
+        $Record.certificates=@($Record.certificates | Select-Object -First $remaining)
+        $Report.scan.limit_reached=$true
+        Add-HygieneError $Report 'certificate_metadata_limit' $Record.path
+    }
+    $CertificateCount.Value+=$Record.certificates.Count-$oldCertificates
+    $RecordBytes.Value+=(ConvertTo-HygieneAsciiJson $Record).Length-$oldBytes
+    if ($null -eq $previous) {
+        $RecordsByPath.Add($Record.path,$Record)
+        $Report.files.Add($Record); $Report.scan.candidate_files++
+    }
+}
+
 function Read-HygieneFile {
     <# Keep one no-reparse handle across sniffing, hashing and parsing. #>
-    param([string]$Path, [hashtable]$Configuration, [object]$Report, [Collections.Generic.HashSet[string]]$Installed)
-    $stream=$null; $bytes=$null; $prefix=$null; $candidate=$false; $record=$null
+    param([string]$Path, [hashtable]$Configuration, [object]$Report, [Collections.Generic.HashSet[string]]$Installed,
+        [switch]$ExpectedCandidate)
+    $stream=$null; $bytes=$null; $prefix=$null; $candidate=[bool]$ExpectedCandidate; $record=$null
     try {
         $stream = [CertificateHygiene.NativeFile]::OpenLocalRegular($Path)
         $prefixLength = [int][math]::Min($stream.Length, $Configuration.content_scan_bytes)
@@ -925,7 +1156,7 @@ function Read-HygieneFile {
             $offset+=$read
         }
         $Report.scan.total_read_bytes+=$prefixLength
-        $candidate=Test-HygieneCandidate $prefix $Path
+        $candidate=$ExpectedCandidate -or (Test-HygieneCandidate $prefix $Path)
         if (-not $candidate) { return $null }
         if ($stream.Length -gt $Configuration.max_file_size) {
             $record=New-HygieneFileRecord $Path; $record.error='oversized'
@@ -983,13 +1214,35 @@ function Invoke-CertificateHygieneScan {
         $roots=@(Get-HygieneRoots $Configuration $report)
         $report.scan.roots=$roots; $report.scan.excluded_paths=@($Configuration.excluded_paths)
         $certificateCount=0; $recordBytes=0
+        $recordsByPath=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
         $stack=[Collections.Generic.Stack[string]]::new()
         $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($root in $roots) {
             if (-not (Test-HygieneLocalPath $root)) { throw 'invalid_root' }
             $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
             if ($drive.DriveType -ne [IO.DriveType]::Fixed) { throw 'nonlocal_root_rejected' }
+            if (Test-HygieneExcluded $root $Configuration.excluded_paths) { $report.scan.skipped_files++; continue }
             $stack.Push($root)
+        }
+        if ($stack.Count -eq 0) { Add-HygieneError $report 'empty_effective_scope' ''; return $report }
+        $priorityFiles=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($hint in (Get-HygieneSearchHints $Configuration $report)) {
+            if ($watch.Elapsed.TotalSeconds -ge $Configuration.max_seconds -or
+                $report.scan.scanned_files -ge $Configuration.max_files -or
+                $report.files.Count -ge $Configuration.max_candidates -or $recordBytes -ge 2097152 -or $report.scan.limit_reached) {
+                $report.scan.limit_reached=$true; Add-HygieneError $report 'scan_limit' ''; break
+            }
+            if (-not (Test-HygieneHintScope $hint $roots $Configuration.excluded_paths)) { continue }
+            $path=[IO.Path]::GetFullPath($hint)
+            if (-not $priorityFiles.Add($path)) { continue }
+            # Stale/deleted index entries are not coverage errors. Existing entries
+            # still pass the ordinary no-reparse handle, content and ACL reader.
+            if (-not [IO.File]::Exists($path)) { [void]$priorityFiles.Remove($path); continue }
+            $report.scan.scanned_files++; $report.scan.index.inspected++
+            $record=Read-HygieneFile $path $Configuration $report $installed
+            if ($null -ne $record) {
+                Add-HygieneCollectedRecord $record $report ([ref]$certificateCount) ([ref]$recordBytes) $recordsByPath 'index'
+            }
         }
         while ($stack.Count -gt 0) {
             if ($watch.Elapsed.TotalSeconds -ge $Configuration.max_seconds -or
@@ -1027,17 +1280,9 @@ function Invoke-CertificateHygieneScan {
                         $stack.Push($entry.FullName); continue
                     }
                     $report.scan.scanned_files++
-                    $record=Read-HygieneFile $entry.FullName $Configuration $report $installed
+                    $record=Read-HygieneFile $entry.FullName $Configuration $report $installed -ExpectedCandidate:($recordsByPath.ContainsKey($entry.FullName))
                     if ($null -ne $record) {
-                        $remainingCertificates=[math]::Max(0,10000-$certificateCount)
-                        if ($record.certificates.Count -gt $remainingCertificates) {
-                            $record.certificates=@($record.certificates | Select-Object -First $remainingCertificates)
-                            $report.scan.limit_reached=$true
-                            Add-HygieneError $report 'certificate_metadata_limit' $entry.FullName
-                        }
-                        $certificateCount+=$record.certificates.Count
-                        $recordBytes+=(ConvertTo-HygieneAsciiJson $record).Length
-                        $report.files.Add($record); $report.scan.candidate_files++
+                        Add-HygieneCollectedRecord $record $report ([ref]$certificateCount) ([ref]$recordBytes) $recordsByPath 'filesystem'
                     }
                 }
             } catch { Add-HygieneError $report 'directory_unreadable_or_changed' $directory }
@@ -1090,7 +1335,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $configuration=Get-HygieneDefaults
     try {
         Initialize-CertificateHygieneNative
-        $configuration=Read-HygieneConfiguration $ConfigPath
+        $configuration=Read-HygieneConfiguration $ConfigPath -Required:($PSBoundParameters.ContainsKey('ConfigPath'))
         $result=Invoke-CertificateHygieneScan $configuration
     } catch {
         $result=New-HygieneReport $configuration

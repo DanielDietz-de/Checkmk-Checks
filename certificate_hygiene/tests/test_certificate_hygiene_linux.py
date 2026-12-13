@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import time
+import threading
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -426,7 +427,7 @@ def test_real_reports_pass_server_payload_contract(agent, material, tmp_path, mo
 
 def test_candidate_config_matches_server_limit(agent):
     with pytest.raises(agent.ScanError):
-        agent.validate_config({"max_candidates": 1001})
+        agent.validate_config({"max_candidates": 5001})
 
 
 def test_scope_metadata_alone_is_output_bounded(agent, monkeypatch):
@@ -619,3 +620,360 @@ def test_unresolved_ec_parameters_are_unknown_not_clean_zero_bits(agent, materia
     assert record(report, "unmapped-ec.crt")["error"] == "ec_curve_unresolved"
     validated = server._payload(json.loads(agent.encode_report(report)))
     assert next(server.check_certificate_hygiene_scan({}, validated)).state == 3
+
+
+@pytest.fixture(scope="module")
+def protected_material(material, tmp_path_factory):
+    """Generate format variants locally; no private fixture is committed."""
+    directory = tmp_path_factory.mktemp("certificate-hygiene-protection")
+    for form, suffix in (("DER", "der"), ("PEM", "pem")):
+        for name, password in (("encrypted", "synthetic-test"), ("empty-password", "")):
+            crypto("pkcs8", "-topk8", "-in", str(material / "leaf.key"),
+                   "-outform", form, "-passout", "pass:" + password,
+                   "-out", str(directory / (name + "." + suffix)))
+    crypto("rsa", "-in", str(material / "leaf.key"), "-traditional", "-aes256",
+           "-passout", "pass:synthetic-test", "-out", str(directory / "legacy.pem"))
+    if Path("/usr/bin/ssh-keygen").exists():
+        for name, password in (("ssh-protected", "synthetic-test"), ("ssh-plain", "")):
+            subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", password,
+                            "-f", str(directory / name)], check=True, capture_output=True, timeout=30)
+    return directory
+
+
+def test_protection_envelopes_and_empty_password_keys(agent, protected_material, tmp_path):
+    for name in ("encrypted.der", "encrypted.pem", "empty-password.der",
+                 "empty-password.pem", "legacy.pem"):
+        write(tmp_path, name, (protected_material / name).read_bytes())
+    report = collect(agent, tmp_path)
+    assert report["scan"]["complete"]
+    for name in ("encrypted.der", "encrypted.pem", "legacy.pem"):
+        item = record(report, name)
+        assert item["kind"] == "encrypted_private_key" and item["encrypted"] is True
+    for name in ("empty-password.der", "empty-password.pem"):
+        item = record(report, name)
+        assert item["kind"] == "private_key" and item["encrypted"] is False
+        assert item["key_fingerprints"]
+
+
+def test_openssh_protection_and_mixed_unknown_never_erase_plaintext(agent, material, protected_material, tmp_path):
+    if not (protected_material / "ssh-plain").exists():
+        pytest.skip("ssh-keygen unavailable for ephemeral OpenSSH fixture")
+    for name in ("ssh-plain", "ssh-protected"):
+        write(tmp_path, name, (protected_material / name).read_bytes())
+    opening = b"-----BEGIN " + b"OPENSSH PRIVATE KEY" + b"-----\n"
+    closing = b"-----END " + b"OPENSSH PRIVATE KEY" + b"-----\n"
+    write(tmp_path, "mixed.pem", opening + b"broken\n" + closing
+          + (material / "leaf.key").read_bytes())
+    report = collect(agent, tmp_path)
+    assert record(report, "ssh-plain")["encrypted"] is False
+    assert record(report, "ssh-protected")["encrypted"] is True
+    assert record(report, "mixed.pem")["encrypted"] is False
+    assert record(report, "mixed.pem")["error"]
+
+
+def test_forged_encrypted_label_and_truncated_der_remain_unknown(agent, protected_material, tmp_path):
+    opening = b"-----BEGIN " + b"ENCRYPTED PRIVATE KEY" + b"-----\n"
+    closing = b"-----END " + b"ENCRYPTED PRIVATE KEY" + b"-----\n"
+    write(tmp_path, "forged.pem", opening + b"bm90IGEga2V5\n" + closing)
+    write(tmp_path, "truncated.der", (protected_material / "encrypted.der").read_bytes()[:-10])
+    report = collect(agent, tmp_path)
+    assert record(report, "forged.pem")["private_key"] is True
+    assert record(report, "forged.pem")["encrypted"] is None
+    assert record(report, "truncated.der")["encrypted"] is None
+    assert not report["scan"]["complete"]
+
+
+def test_large_server_limits_are_reported_and_bounded(agent):
+    config = {"max_seconds": 7200, "max_files": 10000000,
+              "max_candidates": 5000, "max_read_bytes": 68719476736}
+    collector = agent.Collector(config)
+    assert collector.report["scan"]["limits"] == config
+    for name, maximum in config.items():
+        with pytest.raises(agent.ScanError):
+            agent.validate_config({name: maximum + 1})
+    for invalid in (1, "true", None):
+        with pytest.raises(agent.ScanError):
+            agent.validate_config({"use_index_hints": invalid})
+
+
+def test_index_and_filesystem_overlap_and_union_paths(agent, material, tmp_path, monkeypatch):
+    both = write(tmp_path, "both.pem", (material / "leaf.key").read_bytes())
+    filesystem_only = write(tmp_path, "filesystem-only.crt", (material / "leaf.crt").read_bytes())
+    started_walk = threading.Event()
+    original = agent.Collector.scan_file
+
+    def hinted(_timeout):
+        assert started_walk.wait(2), "Index query should overlap filesystem work"
+        return "plocate", "used", [str(both), str(both)]
+
+    def observed(self, *args, **kwargs):
+        started_walk.set()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "locate_hints", hinted)
+    monkeypatch.setattr(agent.Collector, "scan_file", observed)
+    report = collect(agent, tmp_path, use_index_hints=True)
+    assert report["scan"]["complete"]
+    assert len(report["files"]) == report["scan"]["candidate_files"] == 2
+    assert record(report, both.name)["discovery_sources"] == ["filesystem", "index"]
+    assert record(report, filesystem_only.name)["discovery_sources"] == ["filesystem"]
+    assert report["scan"]["index"]["inspected"] == 1
+
+
+def test_index_only_and_filesystem_only_are_independent(agent, material, tmp_path, monkeypatch):
+    indexed = write(tmp_path, "index-only.key", (material / "leaf.key").read_bytes())
+    ordinary = write(tmp_path, "ordinary.crt", (material / "leaf.crt").read_bytes())
+    monkeypatch.setattr(agent, "locate_hints", lambda _timeout: ("locate", "used", [str(indexed)]))
+    original = agent.Collector.scan_file
+
+    def omit_from_walk(self, parent, name, path, *args):
+        if self.discovery_source == "filesystem" and path == str(indexed):
+            return
+        return original(self, parent, name, path, *args)
+
+    monkeypatch.setattr(agent.Collector, "scan_file", omit_from_walk)
+    report = collect(agent, tmp_path, use_index_hints=True)
+    assert record(report, indexed.name)["private_key"] is True
+    assert record(report, indexed.name)["discovery_sources"] == ["index"]
+    assert record(report, ordinary.name)["discovery_sources"] == ["filesystem"]
+    assert len(report["files"]) == 2
+
+
+def test_index_hints_cannot_expand_scope_follow_links_or_override_exclusions(agent, material, tmp_path, monkeypatch):
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    included = write(scope, "included.key", (material / "leaf.key").read_bytes())
+    excluded = write(scope, "excluded.key", (material / "leaf.key").read_bytes())
+    outside = write(tmp_path, "outside.key", (material / "leaf.key").read_bytes())
+    link = scope / "link.key"
+    link.symlink_to(outside)
+    monkeypatch.setattr(agent, "locate_hints", lambda _timeout: (
+        "plocate", "used", [str(included), str(excluded), str(outside), str(link),
+                             str(scope / "missing.key")]))
+    report = collect(agent, scope, use_index_hints=True, excluded_paths=[str(excluded)])
+    assert report["scan"]["complete"]
+    assert [item["path"] for item in report["files"]] == [str(included)]
+    assert report["scan"]["index"]["inspected"] == 1
+
+
+@pytest.mark.parametrize("status", ["unavailable", "failed"])
+def test_index_failure_is_informational_when_walk_is_complete(agent, material, tmp_path, monkeypatch, status):
+    write(tmp_path, "ordinary.key", (material / "leaf.key").read_bytes())
+    monkeypatch.setattr(agent, "locate_hints", lambda _timeout: ("none", status, []))
+    report = collect(agent, tmp_path, use_index_hints=True)
+    assert report["scan"]["complete"]
+    assert report["scan"]["index"]["status"] == status
+    assert record(report, "ordinary.key")["discovery_sources"] == ["filesystem"]
+
+
+def test_path_changes_merge_provenance_and_keep_stronger_private_evidence(agent, material, tmp_path):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "changed.pem")
+    first = collector.record(path, False)
+    first.update(collector.classify((material / "leaf.key").read_bytes(), ".pem"))
+    first.update(discovery_sources=["index"], sha256="a" * 64)
+    collector.add_file(first)
+    second = collector.record(path, False)
+    second.update(collector.classify((material / "leaf.crt").read_bytes(), ".pem"))
+    second.update(discovery_sources=["filesystem"], sha256="b" * 64)
+    collector.add_file(second)
+    assert len(collector.report["files"]) == collector.report["scan"]["candidate_files"] == 1
+    retained = collector.report["files"][0]
+    assert retained["private_key"] is True
+    assert retained["sha256"] is None
+    assert retained["error"] == "file_changed_between_sources"
+    assert retained["discovery_sources"] == ["filesystem", "index"]
+    assert collector.report["scan"]["error_count"] == 1
+
+
+def test_same_key_in_different_paths_is_not_deduplicated(agent, material, tmp_path, monkeypatch):
+    paths = [write(tmp_path, name, (material / "leaf.key").read_bytes())
+             for name in ("one.key", "two.key")]
+    monkeypatch.setattr(agent, "locate_hints", lambda _timeout: ("plocate", "used", [str(p) for p in paths]))
+    report = collect(agent, tmp_path, use_index_hints=True)
+    assert len(report["files"]) == 2
+    assert report["files"][0]["key_fingerprints"] == report["files"][1]["key_fingerprints"]
+    assert all(item["discovery_sources"] == ["filesystem", "index"] for item in report["files"])
+
+
+def test_index_private_finding_survives_full_walk_read_budget(agent, material, tmp_path, monkeypatch):
+    indexed = write(tmp_path, "priority.key", (material / "leaf.key").read_bytes())
+    write(tmp_path, "large-data.bin", b"x" * 131072)
+
+    def ready_index(self):
+        self.index_future = agent.concurrent.futures.Future()
+        self.index_future.set_result(("plocate", "used", [str(indexed)]))
+
+    monkeypatch.setattr(agent.Collector, "start_index", ready_index)
+    report = collect(agent, tmp_path, use_index_hints=True,
+                     max_read_bytes=max(1024, indexed.stat().st_size * 2))
+    item = record(report, indexed.name)
+    assert item["private_key"] is True and item["encrypted"] is False
+    assert "index" in item["discovery_sources"]
+    assert report["scan"]["limit_reached"]
+    assert not report["scan"]["complete"]
+
+
+def test_index_reports_completed_query_even_if_walk_exhausted_budget(agent, material, tmp_path, monkeypatch):
+    first_read = threading.Event()
+    indexed = write(tmp_path, "second.key", (material / "leaf.key").read_bytes())
+    write(tmp_path, "first.bin", b"x" * 131072)
+    original = agent.Collector.scan_file
+
+    def delayed_query(_timeout):
+        assert first_read.wait(2)
+        return "plocate", "used", [str(indexed)]
+
+    def noticed(self, *args, **kwargs):
+        first_read.set()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "locate_hints", delayed_query)
+    monkeypatch.setattr(agent.Collector, "scan_file", noticed)
+    report = collect(agent, tmp_path, use_index_hints=True, max_read_bytes=1024)
+    assert not report["scan"]["complete"]
+    assert report["scan"]["index"]["status"] == "used"
+    assert report["scan"]["index"]["candidates"] == 1
+    assert report["scan"]["index"]["inspected"] <= 1
+
+
+def test_index_hint_ancestor_permissions_are_assessed(agent, material, tmp_path, monkeypatch):
+    writable = tmp_path / "writable"
+    writable.mkdir()
+    writable.chmod(0o777)
+    indexed = write(writable, "index-only.key", (material / "leaf.key").read_bytes())
+    monkeypatch.setattr(agent, "locate_hints", lambda _timeout: ("plocate", "used", [str(indexed)]))
+    original = agent.Collector.scan_file
+
+    def omit_from_walk(self, parent, name, path, *args):
+        if self.discovery_source == "filesystem":
+            return
+        return original(self, parent, name, path, *args)
+
+    monkeypatch.setattr(agent.Collector, "scan_file", omit_from_walk)
+    report = collect(agent, tmp_path, use_index_hints=True)
+    item = record(report, indexed.name)
+    assert item["writable"] and item["permissions"] == "exposed"
+    assert "writable_parent_path" in item["permission_details"]
+
+
+def test_untrusted_index_program_is_never_executed(agent, tmp_path, monkeypatch):
+    fake = write(tmp_path, "locate", b"not executable", mode=0o777)
+    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: str(fake))
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("Unsafe index executable must not be launched")
+
+    monkeypatch.setattr(agent.subprocess, "Popen", unexpected)
+    assert agent.locate_hints(1) == ("none", "unavailable", [])
+
+
+def test_index_query_has_fixed_arguments_nul_paths_and_no_inherited_database(agent, tmp_path, monkeypatch):
+    expected = str(tmp_path / "one.key")
+    original_popen = subprocess.Popen
+    seen = []
+    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: "/usr/bin/true")
+    monkeypatch.setenv("LOCATE_PATH", "/untrusted/database")
+
+    def fixed_fixture(arguments, **kwargs):
+        seen.append((arguments, kwargs))
+        fixture = "import os; os.write(1, " + repr(os.fsencode(expected) + b"\x00" + os.fsencode(expected) + b"\x00") + ")"
+        return original_popen([sys.executable, "-c", fixture], **kwargs)
+
+    monkeypatch.setattr(agent.subprocess, "Popen", fixed_fixture)
+    assert agent.locate_hints(1) == ("plocate", "used", [expected])
+    arguments, options = seen[0]
+    assert arguments[1:6] == ["--null", "--ignore-case", "--limit", "2048", "--regex"]
+    assert "LOCATE_PATH" not in options["env"]
+    assert options.get("shell", False) is False
+
+
+def test_index_query_timeout_kills_and_reaps_only_its_child(agent, monkeypatch):
+    original_popen = subprocess.Popen
+    children = []
+    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: "/usr/bin/true")
+
+    def blocked_fixture(_arguments, **kwargs):
+        child = original_popen([sys.executable, "-c", "import time; time.sleep(2)"], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(agent.subprocess, "Popen", blocked_fixture)
+    assert agent.locate_hints(0.05) == ("plocate", "failed", [])
+    assert len(children) == 1 and children[0].poll() is not None
+
+
+def test_invalid_kdf_parameters_are_not_evidence_of_encryption(agent, protected_material):
+    data = (protected_material / "encrypted.der").read_bytes()
+    assert agent.encrypted_der_key(data)
+    iteration = b"\x02\x02\x08\x00"
+    assert iteration in data
+    invalid = data.replace(iteration, b"\x02\x02\x00\x00", 1)
+    assert not agent.encrypted_der_key(invalid)
+
+
+def _observed_record(agent, collector, path, data, source, digest, permissions="restricted", writable=False):
+    """Produce realistic independent-source observations for merge regressions."""
+    item = collector.record(path, writable)
+    item.update(collector.classify(data, ".pem"))
+    item.update(discovery_sources=[source], sha256=digest, permissions=permissions, writable=writable)
+    return item
+
+
+def test_merge_keeps_plaintext_accessibility_and_encrypted_snapshot_exposure(agent, material, tmp_path, server):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "changed.pem")
+    old = _observed_record(agent, collector, path, (material / "leaf.key").read_bytes(), "index", "a" * 64)
+    new = _observed_record(agent, collector, path, (material / "encrypted.pem").read_bytes(),
+                           "filesystem", "b" * 64, permissions="exposed", writable=True)
+    collector.add_file(old)
+    collector.add_file(new)
+    merged = collector.report["files"][0]
+    assert merged["private_key"] is True and merged["encrypted"] is False
+    assert merged["permissions"] == "exposed" and merged["writable"]
+    assert merged["sha256"] is None and merged["error"]
+    findings = server._findings({"files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
+    critical = {item["code"] for item in findings if item["state"] == 2}
+    assert {"unassigned_private_key", "key_exposure", "file_replaceable"} <= critical
+
+
+def test_merge_keeps_exposure_when_later_permissions_are_restricted(agent, material, tmp_path):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "permissions.key")
+    data = (material / "leaf.key").read_bytes()
+    collector.add_file(_observed_record(agent, collector, path, data, "index", "a" * 64, "exposed"))
+    collector.add_file(_observed_record(agent, collector, path, data, "filesystem", "a" * 64))
+    merged = collector.report["files"][0]
+    assert merged["permissions"] == "exposed"
+    assert merged["sha256"] is None and merged["error"] == "file_changed_between_sources"
+
+
+def test_failed_second_read_invalidates_approval_but_preserves_private_evidence(agent, material, tmp_path, server):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "unreadable.key")
+    collector.add_file(_observed_record(agent, collector, path, (material / "leaf.key").read_bytes(),
+                                        "index", "a" * 64, permissions="exposed"))
+    failed = collector.record(path, False)
+    failed.update(error="file_unreadable", discovery_sources=["filesystem"])
+    collector.add_file(failed)
+    merged = collector.report["files"][0]
+    assert merged["private_key"] is True and merged["encrypted"] is False
+    assert merged["permissions"] == "exposed"
+    assert merged["sha256"] is None and merged["error"]
+    assert merged["discovery_sources"] == ["filesystem", "index"]
+    server._file(merged)
+
+
+def test_merge_retains_separate_ca_certificate_and_private_key_association(agent, material, tmp_path, server):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "ca-material.pem")
+    collector.add_file(_observed_record(agent, collector, path, (material / "ca.key").read_bytes(),
+                                        "index", "a" * 64))
+    collector.add_file(_observed_record(agent, collector, path, (material / "ca.crt").read_bytes(),
+                                        "filesystem", "b" * 64))
+    merged = collector.report["files"][0]
+    assert merged["private_key"] is True and merged["is_ca_key"] is True
+    assert merged["certificates"][0]["key_fingerprint"] in merged["key_fingerprints"]
+    assert merged["sha256"] is None
+    findings = server._findings({"files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
+    assert any(item["code"] == "ca_private_key" and item["state"] == 2 for item in findings)

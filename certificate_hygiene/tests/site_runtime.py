@@ -7,6 +7,7 @@ deleted with its temporary directory. No production service or network is used.
 """
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import os
@@ -27,6 +28,8 @@ sys.path.insert(0, str(SITE / "local/lib/python3"))
 
 from cmk.agent_based.v2 import Result, Service, State
 from cmk.rulesets.v1.form_specs import Dictionary
+
+from bakery_site_runtime import BakerySiteRuntimeTests
 
 check = importlib.import_module("cmk_addons.plugins.certificate_hygiene.agent_based.certificate_hygiene")
 rules = importlib.import_module("cmk_addons.plugins.certificate_hygiene.rulesets.certificate_hygiene")
@@ -66,6 +69,55 @@ class SiteRuntimeTests(unittest.TestCase):
         services = list(check.discover_certificate_hygiene({"error": "failed"}))
         self.assertEqual(len(services), 1)
         self.assertIsInstance(services[0], Service)
+
+    @unittest.skipUnless(os.environ.get("CERTIFICATE_HYGIENE_DISCOVERY_CI") == "1",
+                         "Temporary Checkmk host creation is restricted to isolated CI sites")
+    def test_actual_service_discovery_for_empty_and_failed_sections(self):
+        """Use the real discovery engine and cached data without network access."""
+        with tempfile.TemporaryDirectory(prefix="certificate-discovery-") as directory:
+            hostname = Path(directory).name
+            configuration = SITE / "etc/check_mk/conf.d" / (hostname + ".mk")
+            cached = SITE / "tmp/check_mk/cache" / hostname
+            autochecks = SITE / "var/check_mk/autochecks" / (hostname + ".mk")
+            for path in (configuration, cached, autochecks):
+                self.assertFalse(path.exists(), "Fixture must not replace an existing host")
+            configuration.parent.mkdir(parents=True, exist_ok=True)
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with configuration.open("x", encoding="utf-8") as handle:
+                    handle.write("all_hosts += [" + repr(hostname) + "]\n")
+                    handle.write("ipaddresses.update({" + repr(hostname) + ": '127.0.0.1'})\n")
+                empty = {
+                    "schema_version": 1, "collector_version": "1.1.0", "platform": "linux",
+                    "observed_at": time.time(), "files": [],
+                    "scan": {"complete": True, "roots": ["/example"], "excluded_paths": [],
+                             "scanned_files": 0, "candidate_files": 0, "error_count": 0,
+                             "skipped_files": 0, "duration_seconds": 0, "errors": [],
+                             "limit_reached": False, "content_scan_bytes": 65536,
+                             "max_file_size": 2097152, "total_read_bytes": 0},
+                }
+                for body in (json.dumps(empty), "{invalid-json"):
+                    with self.subTest(payload="valid empty" if body.startswith('{"') else "failed"):
+                        autochecks.unlink(missing_ok=True)
+                        cached.write_text("<<<check_mk>>>\nAgentOS: linux\n"
+                                          "<<<certificate_hygiene:sep(0)>>>\n" + body + "\n",
+                                          encoding="utf-8")
+                        completed = subprocess.run(
+                            [str(SITE / "bin/cmk"), "--debug", "--cache", "--no-tcp", "-I",
+                             "--detect-plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
+                            capture_output=True, text=True, timeout=90, check=False,
+                        )
+                        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                        discovered = ast.literal_eval(autochecks.read_text(encoding="utf-8"))
+                        self.assertEqual(
+                            {item["check_plugin_name"] for item in discovered},
+                            {"certificate_hygiene_scan", "certificate_hygiene_findings"},
+                        )
+                        self.assertEqual(len(discovered), 2)
+                        self.assertTrue(all(item["item"] is None for item in discovered))
+            finally:
+                for path in (configuration, cached, autochecks):
+                    path.unlink(missing_ok=True)
 
     def test_generated_real_files_and_stale_critical(self):
         with tempfile.TemporaryDirectory(prefix="certificate-hygiene-site-") as directory:

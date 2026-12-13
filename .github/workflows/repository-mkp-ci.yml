@@ -393,7 +393,7 @@ jobs:
         if: needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'certificate_hygiene'))
         run: |
           docker exec --user cmk checkmk-repository-ci bash -lc \
-            "python3 /work/certificate_hygiene/tests/site_runtime.py"
+            "CERTIFICATE_HYGIENE_DISCOVERY_CI=1 python3 /work/certificate_hygiene/tests/site_runtime.py"
 
       - name: Show Checkmk logs on failure
         if: failure() && needs.select.outputs.mode != 'none'

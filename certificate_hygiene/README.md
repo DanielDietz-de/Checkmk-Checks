@@ -124,14 +124,55 @@ Obtain the versioned MKP and checksum from the repository release pipeline.
 Verify the downloaded checksum file before installation:
 
 ```bash
-sha256sum -c certificate_hygiene-1.0.0.mkp.sha256
-mkp install certificate_hygiene-1.0.0.mkp
+sha256sum -c certificate_hygiene-1.1.0.mkp.sha256
+mkp install certificate_hygiene-1.1.0.mkp
 ```
 
 The MKP installs checks/rules/manuals and exposes host files below
 `~/local/share/check_mk/agents/`. It does not itself push code to every server.
-Use the normal managed agent deployment (configuration management/GPO) to
-distribute the following host files. No Agent Bakery extension is included.
+Version 1.1 includes an Agent Bakery plug-in and an agent configuration rule.
+Use the Bakery on a commercial Checkmk edition, or the documented manual/configuration
+management deployment on editions without it. The Bakery API and artifact generation
+are validated on the same 2.4/2.5 runtime matrix; the open-source CI images do not
+provide a commercial MSI/RPM/DEB baking service.
+
+### Agent Bakery — Checkmk Setup
+
+Install the 1.1 MKP **before** distributing 1.1 collectors. Under **Setup > Agents >
+Windows, Linux, Solaris, AIX**, add the rule **Certificate file hygiene collector
+(Linux, Windows)** (`certificate_hygiene`). Restrict its host conditions to the
+intended server roles. The separate **Certificate file hygiene** service-parameter
+rule continues to control findings, expiry, freshness and exact-file approvals.
+
+1. Enable the collector and choose `standard` or `large`.
+2. Review Linux and Windows roots, exclusions, known uses and trusted identities.
+   Omitted roots use the default local scope. An explicit list replaces it.
+3. Set optional budget overrides and the scan interval. Enable filename-index hints
+   only when desired; this does not enable or install an operating-system index.
+4. Bake the agent packages and distribute them through the existing Agent Updater
+   or managed deployment. Check the effective roots and budgets in the scan service.
+5. Configure the periodic service-discovery rule described below, so new services
+   are added automatically after the first collector report arrives.
+
+| Profile | Scan budget | Read budget | File budget | Candidate records |
+| --- | ---: | ---: | ---: | ---: |
+| `standard` | 300 seconds | 1 GiB | 500,000 | 1,000 |
+| `large` | 1,800 seconds | 8 GiB | 2,000,000 | 5,000 |
+
+Profiles are explicit host rules, not guesses based on RAM, CPU or disk capacity.
+Both default to a daily asynchronous interval of 86,400 seconds. Optional numeric
+`budgets` overrides replace individual profile values. The Windows watchdog is
+always `max_seconds + 60` seconds; the interval must exceed that watchdog. Set the
+central `max_age` above the interval plus expected scan duration and scheduling
+delay. The default 26-hour freshness policy is appropriate for the standard and
+large daily profiles; review it for custom two-hour scans.
+
+The Bakery emits plain protected-config JSON without a comment header, the Linux
+interval plug-in, and one Windows CMD plug-in. The Windows PowerShell payload is
+installed in the agent `bin` directory. A narrow `run: false` entry prevents a
+leftover 1.0 PowerShell plug-in from executing a second time. No unrelated agent
+execution entries are replaced. Scope and trust validation reject invalid rules
+instead of broadening the search.
 
 ### Linux monitored host — root
 
@@ -186,7 +227,9 @@ risk includes ancestor directories.
 
 ### Windows monitored host — administrator
 
-Copy both `mk_certificate_hygiene.ps1` and `mk_certificate_hygiene.cmd` to
+The packaged Windows source files are below
+`~/local/share/check_mk/agents/windows/plugins/` on the Checkmk site.
+For manual deployment, copy both `mk_certificate_hygiene.ps1` and `mk_certificate_hygiene.cmd` to
 `C:\ProgramData\checkmk\agent\plugins\` and the supplied
 `certificate_hygiene.windows.json` to
 `C:\ProgramData\checkmk\agent\config\`.
@@ -238,7 +281,102 @@ a failed probe means unknown contents/protection, not proven strong encryption.
 No passwords are guessed or accepted in configuration. Full Windows PFX
 bag coverage remains explicitly unverified after a successful metadata probe.
 
+## Host configuration reference
+
+Linux reads `/etc/check_mk/certificate_hygiene.json`; Windows reads
+`%ProgramData%\checkmk\agent\config\certificate_hygiene.windows.json`.
+The Bakery writes these JSON files. Manual deployments use the supplied examples.
+Do not overwrite a managed configuration by hand: change its Bakery rule instead.
+
+| Field | Default | Accepted values and meaning |
+| --- | --- | --- |
+| `roots` | Linux `"auto"`; Windows `null` | A nonempty array of 1–64 absolute local directories replaces automatic scope. Windows accepts fixed local drive paths, not UNC/device paths. |
+| `excluded_paths` | Linux `/proc`, `/sys`, `/dev`; Windows empty | Literal exact path/subtree exclusions, not globs; at most 256 Linux or 128 Windows entries. Linux matching is case-sensitive, Windows case-insensitive. |
+| `known_used_files` | Empty | At most 1,000 exact `{path, purpose}` declarations. They do not expand search scope, prove live service use, or approve private containers. |
+| `allowed_group_ids` | Linux `[0]` | At most 64 explicitly reviewed numeric group IDs used for permission assessment. |
+| `trusted_sids` | Windows SYSTEM, Administrators, TrustedInstaller | At most 64 reviewed SIDs; broad Everyone/Users/Guests identities are rejected. Fixed trusted system identities remain included. |
+| `max_seconds` | 300 | Integer 1–7,200; cooperative collector budget, not a guarantee against blocked native I/O. |
+| `max_files` | 500,000 | Integer 1–10,000,000; also bounds directory enumeration. |
+| `max_candidates` | 1,000 | Integer 1–5,000; the independent 4-MiB report and certificate-count limits still apply. |
+| `max_read_bytes` | 1,073,741,824 | Integer 1,024–68,719,476,736 (64 GiB); includes content reads from both search sources. |
+| `max_file_size` | 2,097,152 | Minimum 1,024; maximum 8 MiB Linux or 2 MiB Windows. Larger candidates remain unresolved. |
+| `content_scan_bytes` | 65,536 | Minimum 1,024; maximum 1 MiB Linux or 64 KiB Windows; cannot exceed `max_file_size`. |
+| `use_index_hints` | `false` | Boolean. Add available local filename-index candidates to the filesystem search, never replace it. |
+
+The Bakery rule uses `enabled`, `profile`, `interval`, `budgets`, `use_index_hints`
+and the `linux`/`windows` dictionaries. Its `use_index_hints` choice is emitted into
+both host JSON files; the remaining Bakery structure is not a host JSON field. `interval` is 60–86,400 seconds and must
+exceed the derived watchdog. `budgets` holds the four shared resource limits.
+Per-OS dictionaries hold scope, declarations, trust and parser-size limits.
+Omitted fields use defaults; unknown or malformed settings fail validation.
+
+Both collectors reject a missing explicitly selected config. The Windows launcher
+always selects its managed config explicitly, preventing a misspelled or absent
+baked config from silently expanding to all drives. Direct invocation without an
+explicit config argument retains default-config behavior for backward compatibility.
+A listed but missing scan root is a coverage error. Always verify the **reported**
+roots, exclusions and effective budgets after installation.
+
+## Independent search sources and file protection
+
+The full filesystem walk and optional filename index are independent sources.
+Their verified findings are combined as a union: a result need not appear in both.
+Each retained file reports `discovery_sources` as `filesystem`, `index`, or both.
+The same normalized path produces one record. Same key material at different
+paths remains multiple records and can trigger the duplicate-key policy.
+
+Index results are only untrusted path hints. Each path must still be in the local
+configured scope, outside exclusions, and opened using the collector's normal
+no-link/no-reparse and current permission checks. Deleted entries are not proof of
+existing files; a stale, empty or unavailable index does not establish clean coverage.
+If a file changes between the two observations, its approval digest is invalidated
+and confirmed risk is retained with a change error rather than emitting duplicate
+records or silently discarding an earlier positive finding.
+
+Linux uses an existing trusted `/usr/bin/plocate` or `/usr/bin/locate`; Windows uses
+an existing local Windows Search `SystemIndex` provider. Queries return at most 2,048 paths. Linux enforces a five-second subprocess
+limit; Windows uses five-second connection/command limits plus elapsed-time checks. No `updatedb`, index rebuild, service
+enablement or software installation is performed. Linux can overlap the query with
+filesystem work; Windows performs the bounded COM query before traversal to avoid
+unsafe cross-thread COM lifetime handling. This scheduling difference does not change
+the union or deduplication semantics. Provider absence/failure is informational when
+the fallback filesystem scan completes. The index never makes an incomplete walk OK.
+Native Windows provider calls remain subject to the external agent watchdog.
+
+The security service explicitly distinguishes:
+
+| Observed material | Meaning |
+| --- | --- |
+| Certificate-only | Public certificate material with no private key identified **in this file**. This says nothing about a separate key elsewhere. |
+| Key accessible without a supplied password | A plaintext key, or a supported container/key that opens with an empty password. |
+| Encrypted key | A recognized encryption envelope. This does not certify password strength or nonempty-password protection. |
+| Private key, protection unknown | Private-key evidence survives, but malformed/unsupported material prevents establishing protection. |
+| Unresolved candidate/container | Contents and protection cannot be established reliably. |
+
+Malformed private-key envelopes alongside valid public certificates cannot downgrade
+a file to certificate-only. Linux probes supported encrypted PEM/DER keys with an
+empty password using bounded OpenSSL public-output operations. Windows does not run
+unbounded bare-key KDF imports; its recognized encrypted PEM/DER envelopes do not
+prove that an empty password would fail. Windows PFX probing retains its bounded
+loader and full-bag-inventory limitation. No passwords are collected or guessed.
+The protocol contains no decrypted private material.
+
 ## Discovery and fleet acceptance
+
+Both registered check plug-ins automatically discover one aggregate service as
+soon as the `certificate_hygiene` section arrives: **Certificate file scan** and
+**Certificate file security**. Empty successful scans and structured collection
+failures also discover both services. No file-by-file service rules are required.
+A host that has never sent the section cannot be discovered by this plug-in.
+
+For unattended inclusion, configure **Setup > Services > Discovery rules > Periodic
+service discovery** for the same host group. Enable automatic service configuration
+updates that **add new services**, restricting the service selection to
+`^Certificate file (scan|security)$` where the edition offers a service filter.
+Keep vanished-service monitoring and do not automatically remove these security
+services. The MKP and Bakery do not silently alter global discovery policy.
+The clean-site runtime tests exercise actual `cmk -I` discovery against cached
+valid-empty and invalid reports, in addition to the API unit tests.
 
 On one controlled host of each OS/role, run the installed collector directly:
 
@@ -282,9 +420,10 @@ PEM, DER and common key/container formats are classified conservatively.
 Linux OpenSSL subprocesses have individual timeouts and bounded output;
 Windows native imports have bounded input and explicit PFX work/certificate
 limits. The scan clock is cooperative across filesystem/native operations;
-the Windows agent timeout of 360 seconds is the required outer process
-watchdog. A direct interactive invocation does not provide that external
-watchdog. The protocol is capped at 4 MiB. Retained error/detail lists are capped, with totals still visible.
+the Windows agent timeout is the required outer process watchdog: 360 seconds
+for the standard profile, otherwise the Bakery derives `max_seconds + 60`. A direct interactive invocation does not provide that external
+watchdog. The protocol is capped at 4 MiB. Raising time/read budgets does not remove
+candidate, certificate-metadata or transport limits. Retained error/detail lists are capped, with totals still visible.
 
 An exhausted limit or permission/enumeration error is a coverage failure,
 never evidence of an empty host. Candidate parsing errors remain visible.
@@ -292,6 +431,13 @@ Known critical findings survive incomplete/stale valid reports.
 Invalid JSON/schema is UNKNOWN without echoing untrusted data.
 Negative structured results return exit code zero so that the agent caches
 the failure report and does not run an expensive failing scan every minute.
+
+Each run starts a new scan. There is no persistent cursor, content cache or promise
+that repeated incomplete runs eventually cover the whole server. At a 64-KiB
+prefix, 1 GiB covers at most 16,384 such prefix reads before candidate reads are
+counted. Review read volume, effective budgets and coverage errors on large hosts;
+a larger file-count setting alone does not increase actual coverage. No folders
+are mass-excluded to make a bounded scan appear complete.
 
 Coverage is finite and explicit:
 
@@ -331,7 +477,13 @@ Clearing a cache does not approve files. Notification acknowledgement does
 not change security policy.
 
 Upgrade using the repository-built MKP and distribute matching collector
-versions/configuration through the same deployment process. Schema version 1
+versions/configuration through the same deployment process. For 1.0 to 1.1, update
+the server first: 1.1 can accept up to 5,000 candidate records and optional source/
+budget metadata, while still accepting 1.0 reports. Service names, policy rule IDs
+and schema version 1 remain stable. Re-bake/redeploy 1.1 agents, ensure the Windows
+JSON exists before enabling the explicit launcher, and remove old manual collector
+copies only after verifying the managed deployment. The packaged Windows files
+moved to `agents/windows/plugins`; manual host plug-in paths remain supported. Schema version 1
 is explicit; unsupported versions are UNKNOWN. Service/rule names are stable.
 Roll back the MKP and collectors together, retaining reviewed configuration
 and prior monitoring evidence. There are no migration accounts or credentials.
@@ -372,8 +524,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `certificate_hygiene` version `1.0.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
-- Canonical manifest: `certificate_hygiene/src/info`; it declares 9 packaged files.
+- Canonical package: `certificate_hygiene` version `1.1.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
+- Canonical manifest: `certificate_hygiene/src/info`; it declares 11 packaged files.
 - Repository MKP artifacts present: `certificate_hygiene-1.0.0.mkp`.
 - Checksum files present: `certificate_hygiene-1.0.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
@@ -381,14 +533,15 @@ This section is generated from the canonical manifest and current source tree. E
 ### Configuration and components
 
 - **Agent-based checks:** `src/certificate_hygiene/agent_based/certificate_hygiene.py`.
-- **Rulesets:** `src/certificate_hygiene/rulesets/certificate_hygiene.py`.
+- **Rulesets:** `src/certificate_hygiene/rulesets/bakery.py`, `src/certificate_hygiene/rulesets/certificate_hygiene.py`.
+- **Bakery:** `src/lib/python3/cmk/base/cee/plugins/bakery/certificate_hygiene.py`.
 - **Check manuals:** `src/certificate_hygiene/checkman/certificate_hygiene_findings`, `src/certificate_hygiene/checkman/certificate_hygiene_scan`.
-- **Other packaged source:** `src/agents/config/certificate_hygiene.linux.json`, `src/agents/config/certificate_hygiene.windows.json`, `src/agents/plugins/mk_certificate_hygiene`, `src/agents/plugins/mk_certificate_hygiene.cmd`, `src/agents/plugins/mk_certificate_hygiene.ps1`.
+- **Other packaged source:** `src/agents/config/certificate_hygiene.linux.json`, `src/agents/config/certificate_hygiene.windows.json`, `src/agents/plugins/mk_certificate_hygiene`, `src/agents/windows/plugins/mk_certificate_hygiene.cmd`, `src/agents/windows/plugins/mk_certificate_hygiene.ps1`.
 - Registered check plug-in names: `certificate_hygiene_findings`, `certificate_hygiene_scan`.
 
 ### Validation
 
-- Package-specific tests: `tests/test_certificate_hygiene_check.py`, `tests/test_certificate_hygiene_linux.py`, `tests/test_certificate_hygiene_rules.py`, `tests/test_certificate_hygiene_windows_collector.py`.
+- Package-specific tests: `tests/test_certificate_hygiene_bakery.py`, `tests/test_certificate_hygiene_check.py`, `tests/test_certificate_hygiene_linux.py`, `tests/test_certificate_hygiene_rules.py`, `tests/test_certificate_hygiene_windows_collector.py`.
 - Any behavior change must update or add focused tests before the generated documentation is refreshed.
 
 ### Security

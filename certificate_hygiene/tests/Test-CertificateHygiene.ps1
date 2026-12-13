@@ -8,7 +8,7 @@ platform-independent parsing/protocol subset on PowerShell 7 on DEV-001.
 param([switch]$Portable)
 Set-StrictMode -Version 2.0
 $ErrorActionPreference='Stop'
-$source=Join-Path $PSScriptRoot '..\src\agents\plugins\mk_certificate_hygiene.ps1'
+$source=Join-Path $PSScriptRoot '..\src\agents\windows\plugins\mk_certificate_hygiene.ps1'
 . $source
 $script:Assertions=0
 
@@ -179,14 +179,33 @@ try {
     $directKey=ConvertFrom-HygieneMaterial $keyDer 'C:\fixture\no_extension' $installed
     Assert-HygieneTest ($directKey.private_key -eq $true -and $directKey.encrypted -eq $false) 'extensionless DER private key recognized'
     Assert-HygieneTest (Test-HygieneCandidate $keyDer 'C:\fixture\no_extension') 'extensionless DER key is a candidate'
-    $encryptedPem=ConvertTo-TestPem ('ENCRYPTED '+'PRIVATE KEY') ([byte[]]@(48,3,2,1,1))
+    $pbeOid=[byte[]]@(6,10,42,134,72,134,247,13,1,12,1,3)
+    $pbeParameters=ConvertTo-TestDer 48 ([byte[]]((ConvertTo-TestDer 4 ([byte[]]@(1,2,3,4,5,6,7,8)))+@(2,1,1)))
+    $pbeAlgorithm=ConvertTo-TestDer 48 ([byte[]]($pbeOid+$pbeParameters))
+    $encryptedDer=ConvertTo-TestDer 48 ([byte[]]($pbeAlgorithm+(ConvertTo-TestDer 4 ([byte[]]::new(16)))))
+    $encryptedPem=ConvertTo-TestPem ('ENCRYPTED '+'PRIVATE KEY') $encryptedDer
     $encrypted=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($encryptedPem)) 'C:\fixture\encrypted' $installed
     Assert-HygieneTest ($encrypted.private_key -eq $true -and $encrypted.encrypted -eq $true) 'encrypted PEM remains a private-key finding'
     $sshHeader=[Text.Encoding]::ASCII.GetBytes("openssh-key-v1`0")
-    $sshPlain=[byte[]]($sshHeader+@(0,0,0,4)+[Text.Encoding]::ASCII.GetBytes('none')+@(0,0,0,0))
+    $sshPlain=[byte[]]($sshHeader+@(0,0,0,4)+[Text.Encoding]::ASCII.GetBytes('none')+
+        @(0,0,0,4)+[Text.Encoding]::ASCII.GetBytes('none')+@(0,0,0,0,0,0,0,1,0,0,0,1,1,0,0,0,8,1,2,3,4,1,2,3,4))
     $sshPem=ConvertTo-TestPem ('OPENSSH '+'PRIVATE KEY') $sshPlain
     $ssh=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($sshPem)) 'C:\fixture\ssh_backup' $installed
     Assert-HygieneTest ($ssh.private_key -eq $true -and $ssh.encrypted -eq $false) 'OpenSSH none cipher detected'
+    $spoofedEncrypted=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((ConvertTo-TestPem ('ENCRYPTED '+'PRIVATE KEY') $keyDer))) 'C:\fixture\spoofed-encrypted.pem' $installed
+    Assert-HygieneTest ($spoofedEncrypted.private_key -eq $true -and $null -eq $spoofedEncrypted.encrypted -and $null -ne $spoofedEncrypted.error) 'encrypted PEM label cannot turn plaintext into encrypted-safe'
+    $malformedEncrypted=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((ConvertTo-TestPem ('ENCRYPTED '+'PRIVATE KEY') ([byte[]]@(48,3,2,1,1))))) 'C:\fixture\malformed-encrypted.pem' $installed
+    Assert-HygieneTest ($malformedEncrypted.private_key -eq $true -and $null -eq $malformedEncrypted.encrypted -and $null -ne $malformedEncrypted.error) 'malformed encrypted envelope has unknown protection'
+    $unknownLabel=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($pem+[Environment]::NewLine+(ConvertTo-TestPem ('UNSUPPORTED '+'PRIVATE KEY') $keyDer))) 'C:\fixture\unknown-private.crt' $installed
+    Assert-HygieneTest ($unknownLabel.private_key -eq $true -and $null -eq $unknownLabel.encrypted -and $null -ne $unknownLabel.error) 'unrecognized private label beside public cert cannot become public-only'
+    $truncatedSsh=[byte[]]($sshHeader+@(0,0,0,10)+[Text.Encoding]::ASCII.GetBytes('aes256-ctr'))
+    $truncatedSshRecord=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((ConvertTo-TestPem ('OPENSSH '+'PRIVATE KEY') $truncatedSsh))) 'C:\fixture\truncated-ssh.key' $installed
+    Assert-HygieneTest ($truncatedSshRecord.private_key -eq $true -and $null -eq $truncatedSshRecord.encrypted -and $null -ne $truncatedSshRecord.error) 'cipher name without full SSH envelope cannot prove protection'
+    $legacyBody='Proc-Type: 4,ENCRYPTED'+[Environment]::NewLine+'DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF'+[Environment]::NewLine+[Convert]::ToBase64String([byte[]]::new(16))
+    Assert-HygieneTest (Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') $legacyBody) 'legacy PEM encryption envelope has validated cipher IV and block length'
+    $badLegacy=$false
+    try { [void](Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') ($legacyBody.Replace('00112233445566778899AABBCCDDEEFF','00'))) } catch { $badLegacy=$true }
+    Assert-HygieneTest $badLegacy 'invalid legacy cipher IV yields unknown protection'
     $pfx=$leaf.cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,[string]::Empty)
     $container=ConvertFrom-HygieneMaterial $pfx 'C:\fixture\leaf.pfx.bak' $installed
     $boundedPfxAvailable=$null -ne ('System.Security.Cryptography.X509Certificates.X509CertificateLoader' -as [type])
@@ -275,6 +294,134 @@ try {
     for ($i=0; $i -lt 150; $i++) { Add-HygieneError $report 'test_error' 'fixture' }
     Assert-HygieneTest ($report.scan.error_count -eq 150 -and $report.scan.errors.Count -eq 100 -and -not $report.scan.complete) 'bounded error samples retain true error count'
     Assert-HygieneTest (-not (Test-HygieneLocalPath '\\server\share') -and -not (Test-HygieneLocalPath 'C:\test:stream')) 'UNC and alternate data streams rejected'
+    $largeConfig=ConvertTo-HygieneConfiguration ('{"trusted_sids":[],"max_seconds":7200,"max_files":10000000,"max_candidates":5000,"max_read_bytes":68719476736,"use_index_hints":true}' | ConvertFrom-Json)
+    Assert-HygieneTest ($largeConfig.max_read_bytes -eq [int64]68719476736 -and $largeConfig.max_seconds -eq 7200 -and $largeConfig.max_candidates -eq 5000) 'large-server budgets survive numeric validation without overflow'
+    Assert-HygieneTest ($largeConfig.trusted_sids.Count -eq 3 -and $largeConfig.use_index_hints) 'fixed trust set retained independently of configurable index option'
+    foreach ($badInput in @(
+        '{"trusted_sids":[],"max_seconds":7201}',
+        '{"trusted_sids":[],"max_read_bytes":68719476737}',
+        '{"trusted_sids":[],"max_candidates":5001}',
+        '{"trusted_sids":[],"max_files":10000001}',
+        '{"trusted_sids":[],"use_index_hints":"true"}',
+        '{"trusted_sids":[],"content_scan_bytes":65537}',
+        '{"trusted_sids":[],"max_file_size":2097153}'
+    )) {
+        $rejected=$false
+        try { [void](ConvertTo-HygieneConfiguration ($badInput | ConvertFrom-Json)) } catch { $rejected=$true }
+        Assert-HygieneTest $rejected 'oversized or wrong-typed configuration remains rejected'
+    }
+    $union=New-HygieneReport $cfg
+    $unionCount=0; $unionBytes=0
+    $unionPaths=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $indexRecord=ConvertFrom-HygieneMaterial $combined 'C:\fixture\same.key' $installed
+    $indexRecord.permissions='restricted'
+    Add-HygieneCollectedRecord $indexRecord $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+    Assert-HygieneTest ($union.files.Count -eq 1 -and $union.files[0].discovery_sources[0] -eq 'index') 'index-only private finding survives before filesystem scan'
+    $sameRecord=ConvertFrom-HygieneMaterial $combined 'c:\FIXTURE\SAME.key' $installed
+    $sameRecord.permissions='restricted'
+    Add-HygieneCollectedRecord $sameRecord $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($union.files.Count -eq 1 -and $union.scan.candidate_files -eq 1 -and $union.files[0].discovery_sources.Count -eq 2) 'case-insensitive same-path union merges both sources once'
+    $fileOnly=ConvertFrom-HygieneMaterial $combined 'C:\fixture\independent.key' $installed
+    $fileOnly.permissions='restricted'
+    Add-HygieneCollectedRecord $fileOnly $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($union.files.Count -eq 2 -and $union.files[1].discovery_sources[0] -eq 'filesystem') 'filesystem-only finding survives and identical key at another path is not deduplicated'
+    $changed=ConvertFrom-HygieneMaterial $der 'C:\fixture\SAME.key' $installed
+    $changed.permissions='restricted'
+    Add-HygieneCollectedRecord $changed $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($union.files.Count -eq 2 -and $union.files[0].private_key -eq $true -and $union.files[0].encrypted -eq $false -and $null -eq $union.files[0].sha256) 'changed overlap retains original plaintext private risk and invalidates exact approval'
+    Assert-HygieneTest ($union.files[0].error -eq 'file_changed_between_sources' -and -not $union.scan.complete) 'contradictory snapshots produce explicit incomplete coverage'
+    $failedFirst=New-HygieneFileRecord 'C:\fixture\later-proven.key'
+    $failedFirst.sha256=$mixed.sha256; $failedFirst.permissions='restricted'; $failedFirst.error='private_key_parse_failed'
+    Add-HygieneCollectedRecord $failedFirst $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+    $provedLater=ConvertFrom-HygieneMaterial $combined 'C:\fixture\later-proven.key' $installed
+    $provedLater.permissions='restricted'
+    Add-HygieneCollectedRecord $provedLater $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($unionPaths['C:\fixture\later-proven.key'].private_key -eq $true -and $unionPaths['C:\fixture\later-proven.key'].encrypted -eq $false) 'same hash after earlier parser failure cannot suppress later proven plaintext key'
+    Assert-HygieneTest ($unionPaths['C:\fixture\later-proven.key'].key_fingerprints.Count -eq 1 -and $unionPaths['C:\fixture\later-proven.key'].certificates.Count -eq 1) 'later confirmed public correlation facts survive equal-hash merge'
+    $exposure=New-HygieneFileRecord 'C:\fixture\later-proven.key'
+    $exposure.sha256=$mixed.sha256; $exposure.private_key=$true; $exposure.encrypted=$true
+    $exposure.kind='encrypted_private_key'; $exposure.permissions='exposed'; $exposure.writable=$true
+    Add-HygieneCollectedRecord $exposure $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($unionPaths['C:\fixture\later-proven.key'].encrypted -eq $false -and $unionPaths['C:\fixture\later-proven.key'].permissions -eq 'exposed' -and $unionPaths['C:\fixture\later-proven.key'].writable) 'plain restricted plus encrypted exposed keeps both plaintext and exposure findings'
+    $lostRead=New-HygieneFileRecord 'C:\fixture\independent.key'
+    $lostRead.error='file_read_failed'
+    Add-HygieneCollectedRecord $lostRead $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+    Assert-HygieneTest ($null -eq $unionPaths['C:\fixture\independent.key'].sha256 -and $unionPaths['C:\fixture\independent.key'].private_key -eq $true -and $unionPaths['C:\fixture\independent.key'].encrypted -eq $false) 'failed second read removes approval identity without losing proven plaintext'
+    $manyFirst=New-HygieneFileRecord 'C:\fixture\many-identities.key'
+    $manyFirst.sha256=$mixed.sha256; $manyFirst.private_key=$true; $manyFirst.encrypted=$false
+    $manyFirst.kind='private_key'; $manyFirst.permissions='restricted'
+    $manyFirst.key_fingerprints=@(1..128 | ForEach-Object { '{0:x64}' -f $_ })
+    Add-HygieneCollectedRecord $manyFirst $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+    $manySecond=New-HygieneFileRecord 'C:\fixture\many-identities.key'
+    $manySecond.sha256=$mixed.sha256; $manySecond.private_key=$true; $manySecond.encrypted=$false
+    $manySecond.kind='private_key'; $manySecond.permissions='restricted'
+    $manySecond.key_fingerprints=@(129..256 | ForEach-Object { '{0:x64}' -f $_ })
+    Add-HygieneCollectedRecord $manySecond $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($unionPaths['C:\fixture\many-identities.key'].key_fingerprints.Count -eq 128 -and $unionPaths['C:\fixture\many-identities.key'].private_key -eq $true -and $unionPaths['C:\fixture\many-identities.key'].error -eq 'key_identity_limit') 'union cannot overflow schema key bound and retains positive private evidence'
+    Assert-HygieneTest (@($union.scan.errors | Where-Object { $_.code -eq 'key_identity_limit' }).Count -eq 1 -and -not $union.scan.complete) 'bounded key identity truncation remains an explicit coverage failure'
+    $certBound=New-HygieneFileRecord 'C:\fixture\certificate-union.cer'
+    $certBound.sha256=$public.sha256; $certBound.private_key=$false; $certBound.kind='public_certificate'; $certBound.permissions='restricted'
+    $certBound.certificates=@(1..300 | ForEach-Object {
+        $copy=[ordered]@{}
+        foreach ($name in $public.certificates[0].Keys) { $copy[$name]=$public.certificates[0][$name] }
+        $copy.fingerprint='{0:x64}' -f $_
+        $copy
+    })
+    Add-HygieneCollectedRecord $certBound $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+    $certMore=New-HygieneFileRecord 'C:\fixture\certificate-union.cer'
+    $certMore.sha256=$public.sha256; $certMore.private_key=$false; $certMore.kind='public_certificate'; $certMore.permissions='restricted'
+    $certMore.certificates=@(301..600 | ForEach-Object {
+        $copy=[ordered]@{}
+        foreach ($name in $public.certificates[0].Keys) { $copy[$name]=$public.certificates[0][$name] }
+        $copy.fingerprint='{0:x64}' -f $_
+        $copy
+    })
+    Add-HygieneCollectedRecord $certMore $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+    Assert-HygieneTest ($unionPaths['C:\fixture\certificate-union.cer'].certificates.Count -eq 512 -and $unionPaths['C:\fixture\certificate-union.cer'].error -eq 'certificate_metadata_limit') 'per-file certificate union stays within 512-record wire limit'
+    $hintCfg=Get-HygieneDefaults
+    $hintReport=New-HygieneReport $hintCfg
+    $disabledHints=Get-HygieneSearchHints $hintCfg $hintReport
+    Assert-HygieneTest ($disabledHints.Count -eq 0 -and $hintReport.scan.index.status -eq 'disabled') 'disabled index never queries provider'
+    $savedService=Get-Item -Path Function:\Get-Service -ErrorAction SilentlyContinue
+    $savedConnection=(Get-Item -Path Function:\New-HygieneSearchConnection).ScriptBlock
+    try {
+        function Get-Service { param($Name,$ErrorAction) throw 'fixture_service_absent' }
+        $hintCfg.use_index_hints=$true
+        $unavailableReport=New-HygieneReport $hintCfg
+        $absentHints=Get-HygieneSearchHints $hintCfg $unavailableReport
+        Assert-HygieneTest ($absentHints.Count -eq 0 -and $unavailableReport.scan.index.status -eq 'unavailable' -and $unavailableReport.scan.error_count -eq 0) 'absent index is informational and leaves full walk authoritative'
+        function Get-Service { param($Name,$ErrorAction) return [pscustomobject]@{Status='Running'} }
+        $script:HintFakeRow=[pscustomobject]@{EOF=$false; Closed=$false; Position=0; Fields=$null}
+        $script:HintFakeFields=[pscustomobject]@{}
+        $script:HintFakeFields | Add-Member -MemberType ScriptMethod -Name Item -Value {
+            param($Name)
+            $values=@('C:\fixture\indexed.key','\\remote\share\ignored.key','C:\fixture\indexed.key')
+            return [pscustomobject]@{Value=$values[$script:HintFakeRow.Position]}
+        }
+        $script:HintFakeRow.Fields=$script:HintFakeFields
+        $script:HintFakeRow | Add-Member -MemberType ScriptMethod -Name MoveNext -Value {
+            $this.Position++; if ($this.Position -ge 3) { $this.EOF=$true }
+        }
+        $script:HintFakeRow | Add-Member -MemberType ScriptMethod -Name Close -Value { $this.Closed=$true }
+        $script:HintFakeConnection=[pscustomobject]@{Closed=$false; Opened=''; Query=''}
+        $script:HintFakeConnection | Add-Member -MemberType ScriptMethod -Name Open -Value { param($Text) $this.Opened=$Text }
+        $script:HintFakeConnection | Add-Member -MemberType ScriptMethod -Name Execute -Value { param($Text) $this.Query=$Text; return $script:HintFakeRow }
+        $script:HintFakeConnection | Add-Member -MemberType ScriptMethod -Name Close -Value { $this.Closed=$true }
+        function New-HygieneSearchConnection { return $script:HintFakeConnection }
+        $usedReport=New-HygieneReport $hintCfg
+        $indexedHints=Get-HygieneSearchHints $hintCfg $usedReport
+        Assert-HygieneTest ($indexedHints.Count -eq 2 -and $usedReport.scan.index.status -eq 'used') 'bounded index adapter rejects UNC rows and retains local candidate paths'
+        Assert-HygieneTest ($script:HintFakeConnection.Query -match '^SELECT TOP 2048 ' -and $script:HintFakeConnection.Query -match "SCOPE='file:'") 'static index query has local scope and hard row cap'
+        Assert-HygieneTest ($script:HintFakeConnection.Closed -and $script:HintFakeRow.Closed) 'index adapter always releases connection and rows'
+        function New-HygieneSearchConnection { throw 'fixture_provider_failed' }
+        $failedReport=New-HygieneReport $hintCfg
+        $failedHints=Get-HygieneSearchHints $hintCfg $failedReport
+        Assert-HygieneTest ($failedHints.Count -eq 0 -and $failedReport.scan.index.status -eq 'failed' -and $failedReport.scan.error_count -eq 0) 'provider failure does not suppress filesystem fallback'
+    } finally {
+        Set-Item -Path Function:\New-HygieneSearchConnection -Value $savedConnection
+        if ($null -ne $savedService) { Set-Item -Path Function:\Get-Service -Value $savedService.ScriptBlock }
+        else { Remove-Item -Path Function:\Get-Service -ErrorAction SilentlyContinue }
+    }
     if (-not $Portable) {
     Assert-HygieneTest (Test-HygieneExcluded 'C:\test\keys\secret.key' @('C:\test\keys')) 'explicit directory exclusion recognized'
     Assert-HygieneTest (-not (Test-HygieneExcluded 'C:\test\keys-other\secret.key' @('C:\test\keys'))) 'exclusions respect directory boundary'
@@ -366,6 +513,51 @@ try {
             param([object]$Report,[datetime]$Deadline)
             return ,([Collections.Generic.HashSet[string]]::new())
         }
+        $missingConfig=Join-Path $temporary 'missing-config.json'
+        $defaultMissing=Read-HygieneConfiguration $missingConfig
+        Assert-HygieneTest ($defaultMissing.max_seconds -eq 300) 'implicit missing configuration retains documented legacy defaults'
+        $explicitMissingRejected=$false
+        try { [void](Read-HygieneConfiguration $missingConfig -Required) } catch { $explicitMissingRejected=$true }
+        Assert-HygieneTest $explicitMissingRejected 'explicit missing configuration never falls back to all fixed drives'
+        Assert-HygieneTest (Test-HygieneHintScope $privatePath @($temporary) @()) 'indexed path inside explicit root accepted'
+        Assert-HygieneTest (-not (Test-HygieneHintScope ($temporary+'-outside\key.pem') @($temporary) @())) 'indexed path outside root boundary rejected'
+        Assert-HygieneTest (-not (Test-HygieneHintScope $privatePath @($temporary) @($temporary))) 'indexed path cannot bypass exclusion'
+        $cfg.excluded_paths=@($temporary)
+        $excludedScan=Invoke-CertificateHygieneScan $cfg
+        Assert-HygieneTest (-not $excludedScan.scan.complete -and @($excludedScan.scan.errors | Where-Object { $_.code -eq 'empty_effective_scope' }).Count -eq 1) 'excluding every root cannot become complete zero scan'
+        $cfg.excluded_paths=@()
+        $emptyRoot=Join-Path $temporary 'empty-scope-fixture'
+        [void][IO.Directory]::CreateDirectory($emptyRoot)
+        $cfg.roots=@($emptyRoot)
+        $emptyScan=Invoke-CertificateHygieneScan $cfg
+        Assert-HygieneTest ($emptyScan.scan.complete -and $emptyScan.scan.scanned_files -eq 0) 'an actually scanned empty folder remains valid'
+        $cfg.roots=@($temporary)
+        $nativeHintCfg=Get-HygieneDefaults; $nativeHintCfg.use_index_hints=$true
+        $nativeHintReport=New-HygieneReport $nativeHintCfg
+        $nativeHints=Get-HygieneSearchHints $nativeHintCfg $nativeHintReport
+        Assert-HygieneTest ($nativeHintReport.scan.index.status -in @('used','unavailable','failed') -and $nativeHints.Count -le 2048 -and $nativeHintReport.scan.error_count -eq 0) 'real native WindowsSearch provider or absence remains bounded advisory evidence'
+        Write-Output ('Windows Search native provider status: '+$nativeHintReport.scan.index.status)
+        $savedHints=(Get-Item -Path Function:\Get-HygieneSearchHints).ScriptBlock
+        try {
+            $script:HintNativePrivate=$privatePath
+            function Get-HygieneSearchHints {
+                param($Configuration,$Report)
+                $Report.scan.index.provider='windows_search'; $Report.scan.index.status='used'; $Report.scan.index.candidates=2
+                return ,@($script:HintNativePrivate,$script:HintNativePrivate.ToUpperInvariant())
+            }
+            $cfg.use_index_hints=$true
+            $independentPath=Join-Path $temporary 'filesystem-only.cer'
+            [IO.File]::WriteAllBytes($independentPath,$der)
+            $unionScan=Invoke-CertificateHygieneScan $cfg
+            $samePath=@($unionScan.files | Where-Object { $_.path -eq $privatePath })
+            $independentPathRecords=@($unionScan.files | Where-Object { $_.path -eq $independentPath })
+            Assert-HygieneTest ($samePath.Count -eq 1 -and $samePath[0].discovery_sources.Count -eq 2 -and $unionScan.scan.index.inspected -eq 1) 'native scan independently validates indexed and filesystem overlap without duplicate records'
+            Assert-HygieneTest ($independentPathRecords.Count -eq 1 -and $independentPathRecords[0].discovery_sources[0] -eq 'filesystem') 'full native traversal finds file absent from index'
+            $cfg.max_files=1
+            $indexOnlyScan=Invoke-CertificateHygieneScan $cfg
+            Assert-HygieneTest ($indexOnlyScan.scan.limit_reached -and -not $indexOnlyScan.scan.complete -and $indexOnlyScan.files.Count -eq 1 -and $indexOnlyScan.files[0].private_key -eq $true) 'index-only private evidence survives independent filesystem budget exhaustion'
+            $cfg.max_files=500000; $cfg.use_index_hints=$false
+        } finally { Set-Item -Path Function:\Get-HygieneSearchHints -Value $savedHints }
         $cfg.max_candidates=1
         [IO.File]::WriteAllBytes((Join-Path $temporary 'public.cer'),$der)
         $limited=Invoke-CertificateHygieneScan $cfg
@@ -373,11 +565,20 @@ try {
         $launcherRoot=Join-Path $temporary 'wrapper smoke'
         [void][IO.Directory]::CreateDirectory($launcherRoot)
         $launcher=Join-Path $launcherRoot 'mk_certificate_hygiene.cmd'
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\src\agents\plugins\mk_certificate_hygiene.cmd') -Destination $launcher
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\src\agents\windows\plugins\mk_certificate_hygiene.cmd') -Destination $launcher
         [IO.File]::WriteAllText((Join-Path $launcherRoot 'mk_certificate_hygiene.ps1'),'Write-Output "certificate-hygiene-wrapper-smoke"; exit 23')
         $wrapperOutput=@(& $launcher)
         $wrapperExit=$LASTEXITCODE
         Assert-HygieneTest ($wrapperExit -eq 23 -and $wrapperOutput -contains 'certificate-hygiene-wrapper-smoke') 'fixed launcher handles spaces and forwards child exit without scanning host'
+        $originalProgramData=$env:ProgramData
+        try {
+            $env:ProgramData=$temporary
+            Remove-Item -LiteralPath (Join-Path $launcherRoot 'mk_certificate_hygiene.ps1')
+            $missingScriptOutput=@(& $launcher)
+            $missingScriptExit=$LASTEXITCODE
+            $missingScriptReport=$missingScriptOutput[1] | ConvertFrom-Json
+            Assert-HygieneTest ($missingScriptExit -eq 0 -and $missingScriptOutput[0] -eq '<<<certificate_hygiene:sep(0)>>>' -and $missingScriptReport.scan.errors[0].code -eq 'collector_script_unavailable') 'missing collector emits cacheable failure section rather than disappearing'
+        } finally { $env:ProgramData=$originalProgramData }
     }
     Write-Output ('Certificate hygiene tests passed: '+$script:Assertions+' assertions; mode='+$(if ($Portable) { 'portable parsing/protocol' } else { 'Windows native' }))
 } finally {

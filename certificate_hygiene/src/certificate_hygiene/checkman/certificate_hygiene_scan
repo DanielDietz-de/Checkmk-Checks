@@ -16,11 +16,21 @@ description:
  monitoring data/discovery supervision.
 
  The daily asynchronous collector cache must retain the observation timestamp.
- Metrics include age, duration, scanned files, scan errors and candidates.
+ Metrics include age, duration, scanned files, scan errors, candidates and
+ read volume. The details show effective collector budgets and advisory index
+ status. Available local filename-index hints and full filesystem traversal are
+ independent sources; index success cannot override incomplete traversal.
+ Configure deployment, profiles, roots, time/read limits and optional index
+ hints through the Certificate file hygiene collector Agent Bakery rule.
+ The standard profile uses 300 seconds and 1 GiB, the large profile 1800 seconds
+ and 8 GiB. Windows watchdogs follow the configured time budget.
  Completion describes configured accessible regular files and bounded content,
  not archives, offline disks, remote mounts or arbitrary embedded secrets.
  The separate Certificate file security service retains known CRIT findings
  even when this service reports incomplete collection.
 inventory:
  One aggregate service is discovered whenever the agent section is present,
- including a syntactically invalid section.
+ including empty successful scans and syntactically invalid sections. Enable
+ automatic addition of new services in the Periodic service discovery rule for
+ unattended inclusion. Keep missing-service monitoring; an absent collector
+ section cannot establish coverage.

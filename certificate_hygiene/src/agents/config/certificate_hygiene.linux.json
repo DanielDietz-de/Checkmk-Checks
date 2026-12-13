@@ -14,5 +14,6 @@
   "allowed_group_ids": [
     0
   ],
-  "known_used_files": []
+  "known_used_files": [],
+  "use_index_hints": false
 }

@@ -1,19 +1,23 @@
 {'author': 'Daniel Dietz',
- 'description': 'Bounded read-only certificate and private-key file hygiene for Linux and Windows, with separate scan '
-                'coverage and security services, protected scope configuration and exact expiring approvals.',
+ 'description': 'Read-only certificate and private-key file hygiene for Linux and Windows, with automatic '
+                'service discovery, Agent Bakery deployment, bounded host profiles, independent '
+                'filename-index hints, explicit key-protection classifications and expiring exact-file '
+                'approvals.',
  'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/certificate_hygiene',
  'files': {'agents': ['config/certificate_hygiene.linux.json',
                       'config/certificate_hygiene.windows.json',
                       'plugins/mk_certificate_hygiene',
-                      'plugins/mk_certificate_hygiene.cmd',
-                      'plugins/mk_certificate_hygiene.ps1'],
+                      'windows/plugins/mk_certificate_hygiene.cmd',
+                      'windows/plugins/mk_certificate_hygiene.ps1'],
            'cmk_addons_plugins': ['certificate_hygiene/agent_based/certificate_hygiene.py',
                                   'certificate_hygiene/checkman/certificate_hygiene_findings',
                                   'certificate_hygiene/checkman/certificate_hygiene_scan',
-                                  'certificate_hygiene/rulesets/certificate_hygiene.py']},
+                                  'certificate_hygiene/rulesets/bakery.py',
+                                  'certificate_hygiene/rulesets/certificate_hygiene.py'],
+           'lib': ['python3/cmk/base/cee/plugins/bakery/certificate_hygiene.py']},
  'name': 'certificate_hygiene',
  'title': 'Certificate File Hygiene',
- 'version': '1.0.0',
+ 'version': '1.1.0',
  'version.min_required': '2.4.0p34',
  'version.packaged': '2.5.0p9',
  'version.usable_until': '2.5.99'}
