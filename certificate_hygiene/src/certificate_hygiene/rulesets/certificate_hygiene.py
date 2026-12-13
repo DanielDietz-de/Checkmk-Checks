@@ -65,7 +65,9 @@ def _form() -> Dictionary:
         "approved_files": DictElement(parameter_form=List(
             title=Title("Exact-file approvals"),
             element_template=_approval(),
-            custom_validate=(LengthInRange(min_value=0, max_value=1000),),
+            # Checkmk 2.4's legacy adapter treats any explicit minimum,
+            # including zero, as allow_empty=False. Keep the safe empty default.
+            custom_validate=(LengthInRange(max_value=1000),),
             help_text=Help("Use host conditions narrowly. An approval suppresses only assignment/container findings "
                            "and the explicitly selected CA/duplicate finding. It never suppresses unsafe permissions, "
                            "inspection failures, scan gaps, weak certificate parameters or declared certificate expiry."))),

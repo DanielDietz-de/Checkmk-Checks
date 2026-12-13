@@ -7,6 +7,7 @@ key bytes from the serialized report.
 
 from __future__ import annotations
 
+import errno
 import importlib.machinery
 import importlib.util
 import json
@@ -31,6 +32,24 @@ def agent():
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """Load the real server policy behind reversible public-API test doubles."""
+    for name in ("cmk", "cmk.agent_based", "cmk.agent_based.v2"):
+        module = ModuleType(name)
+        module.__path__ = []
+        monkeypatch.setitem(sys.modules, name, module)
+    api = sys.modules["cmk.agent_based.v2"]
+    for name in ("AgentSection", "CheckPlugin", "Metric", "Result", "Service"):
+        setattr(api, name, lambda *args, **kwargs: SimpleNamespace(args=args, **kwargs))
+    api.State = SimpleNamespace(OK=0, WARN=1, CRIT=2, UNKNOWN=3)
+    check_path = PATH.parents[2] / "certificate_hygiene/agent_based/certificate_hygiene.py"
+    spec = importlib.util.spec_from_file_location("linux_contract_isolated_check", check_path)
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    return server
 
 
 def crypto(*arguments):
@@ -63,6 +82,12 @@ def material(tmp_path_factory):
            "-out", str(directory / "ca.pfx"))
     crypto("pkcs12", "-export", "-nokeys", "-in", str(directory / "leaf.crt"),
            "-passout", "pass:", "-out", str(directory / "public-only.p12"))
+    for curve, label in (("prime192v1", "weak-ec"), ("brainpoolP256r1", "unmapped-ec")):
+        crypto("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:" + curve,
+               "-nodes", "-days", "90", "-sha256", "-subj", "/CN=ec-regression.invalid",
+               "-addext", "basicConstraints=critical,CA:FALSE",
+               "-keyout", str(directory / (label + ".key")),
+               "-out", str(directory / (label + ".crt")))
     return directory
 
 
@@ -384,22 +409,10 @@ def test_unverified_acl_model_never_claims_restricted(agent, material, tmp_path,
     assert not report["scan"]["complete"]
 
 
-def test_real_reports_pass_server_payload_contract(agent, material, tmp_path, monkeypatch):
+def test_real_reports_pass_server_payload_contract(agent, material, tmp_path, monkeypatch, server):
     for name in ("leaf.key", "leaf.crt", "encrypted.pem", "empty.pfx", "protected.pfx"):
         write(tmp_path, name, (material / name).read_bytes())
     write(tmp_path, "unknown.jks", b"\xfe\xed\xfe\xed" + b"\x00" * 32)
-    for name in ("cmk", "cmk.agent_based", "cmk.agent_based.v2"):
-        module = ModuleType(name)
-        module.__path__ = []
-        monkeypatch.setitem(sys.modules, name, module)
-    api = sys.modules["cmk.agent_based.v2"]
-    for name in ("AgentSection", "CheckPlugin", "Metric", "Result", "Service"):
-        setattr(api, name, lambda *args, **kwargs: SimpleNamespace(args=args, **kwargs))
-    api.State = SimpleNamespace(OK=0, WARN=1, CRIT=2, UNKNOWN=3)
-    check_path = PATH.parents[2] / "certificate_hygiene/agent_based/certificate_hygiene.py"
-    spec = importlib.util.spec_from_file_location("linux_contract_isolated_check", check_path)
-    server = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(server)
     report = collect(agent, tmp_path)
     validated = server._payload(json.loads(agent.encode_report(report)))
     assert len(validated["files"]) == len(report["files"])
@@ -555,3 +568,54 @@ def test_private_pkcs12_spki_failure_is_incomplete(agent, material, tmp_path, mo
     assert item["is_ca_key"] is None
     assert item["error"] in ("private_key_spki_unavailable", "openssl_timeout")
     assert not report["scan"]["complete"]
+
+
+@pytest.mark.parametrize("named_group,exposed", [(0, False), (12346, True)])
+def test_approved_acl_group_mask_is_not_owning_group_access(agent, monkeypatch, named_group, exposed):
+    # mode 0640's group bits represent ACL_MASK, not the owning group's entry.
+    entries = [(1, 6, 0xFFFFFFFF), (4, 0, 0xFFFFFFFF), (8, 4, named_group),
+               (16, 4, 0xFFFFFFFF), (32, 0, 0xFFFFFFFF)]
+    raw = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+    monkeypatch.setattr(agent.os, "getxattr", lambda *_args: raw)
+    readable, writable, details = agent.acl_access(1, 0, 12345, 0o640, {0})
+    assert readable is exposed
+    assert writable is False
+    assert "mode_broad_read" not in details
+
+
+def test_group_mode_fallback_remains_when_access_acl_is_absent(agent, monkeypatch):
+    def absent(*_args):
+        raise OSError(errno.ENODATA, "synthetic no ACL")
+
+    monkeypatch.setattr(agent.os, "getxattr", absent)
+    readable, writable, details = agent.acl_access(1, 0, 12345, 0o640, {0})
+    assert readable and not writable
+    assert details == ["mode_broad_read"]
+
+
+def test_invalid_acl_cannot_replace_mode_permissions_with_clean_result(agent, monkeypatch):
+    raw = struct.pack("<I", 2) + struct.pack("<HHI", 16, 4, 0xFFFFFFFF)
+    monkeypatch.setattr(agent.os, "getxattr", lambda *_args: raw)
+    with pytest.raises(agent.ScanError, match="invalid_posix_acl"):
+        agent.acl_access(1, 0, 12345, 0o640, {0})
+
+
+def test_prime192v1_certificate_emits_real_bits_and_crypto_warning(agent, material, tmp_path, server):
+    path = write(tmp_path, "weak-ec.crt", (material / "weak-ec.crt").read_bytes())
+    report = collect(agent, tmp_path, known_used_files=[{"path": str(path), "purpose": "synthetic TLS service"}])
+    assert report["scan"]["complete"]
+    certificate = record(report, "weak-ec.crt")["certificates"][0]
+    assert certificate["key_type"] == "EC"
+    assert certificate["key_bits"] == 192
+    validated = server._payload(json.loads(agent.encode_report(report)))
+    findings = server._findings(validated, server._policy({}, time.time()), time.time())
+    assert any(item["code"] == "weak_certificate_crypto" and item["state"] == 1 for item in findings)
+
+
+def test_unresolved_ec_parameters_are_unknown_not_clean_zero_bits(agent, material, tmp_path, server):
+    write(tmp_path, "unmapped-ec.crt", (material / "unmapped-ec.crt").read_bytes())
+    report = collect(agent, tmp_path)
+    assert not report["scan"]["complete"]
+    assert record(report, "unmapped-ec.crt")["error"] == "ec_curve_unresolved"
+    validated = server._payload(json.loads(agent.encode_report(report)))
+    assert next(server.check_certificate_hygiene_scan({}, validated)).state == 3

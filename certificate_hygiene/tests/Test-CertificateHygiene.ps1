@@ -156,6 +156,18 @@ try {
     $badCertificate=ConvertTo-TestPem 'CERTIFICATE' ([byte[]]@(1,2,3))
     $badMixed=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($badCertificate+[Environment]::NewLine+$keyPem)) 'C:\fixture\mixed.pem' $installed
     Assert-HygieneTest ($badMixed.private_key -eq $true -and $null -ne $badMixed.error) 'malformed earlier certificate never hides a key'
+    $unfinishedHeader='-----BEGIN '+('PRIVATE KEY')+'-----'
+    $unfinished=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($pem+[Environment]::NewLine+$unfinishedHeader+[Environment]::NewLine+'truncated')) 'C:\fixture\unfinished.crt' $installed
+    Assert-HygieneTest ($unfinished.private_key -eq $true -and $unfinished.kind -eq 'private_key' -and $null -ne $unfinished.error) 'valid certificate plus unfinished private block never becomes public clean'
+    $outerCertificate='-----BEGIN CERTIFICATE-----'+[Environment]::NewLine+$keyPem+[Environment]::NewLine+'-----END CERTIFICATE-----'
+    $nestedPrivate=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($outerCertificate)) 'C:\fixture\masked.crt' $installed
+    Assert-HygieneTest ($nestedPrivate.private_key -eq $true -and $nestedPrivate.key_fingerprints -contains $mixed.key_fingerprints[0] -and $null -ne $nestedPrivate.error) 'malformed outer certificate cannot mask actual private key and identity'
+    $outerPrivate='-----BEGIN '+('RSA PRIVATE KEY')+'-----'+[Environment]::NewLine+$keyPem+[Environment]::NewLine+'-----END '+('RSA PRIVATE KEY')+'-----'
+    $nestedSameLabel=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes($outerPrivate)) 'C:\fixture\nested.key' $installed
+    Assert-HygieneTest ($nestedSameLabel.private_key -eq $true -and $nestedSameLabel.key_fingerprints -contains $mixed.key_fingerprints[0] -and $null -ne $nestedSameLabel.error) 'overlapping private blocks retain valid inner key'
+    $prefixFailure=New-HygieneFileRecord 'C:\fixture\limited.key'; $prefixFailure.error='read_budget'
+    Set-HygienePrivateHeaderEvidence $prefixFailure ([Text.Encoding]::ASCII.GetBytes($unfinishedHeader))
+    Assert-HygieneTest ($prefixFailure.private_key -eq $true -and $null -eq $prefixFailure.encrypted -and $prefixFailure.error -eq 'read_budget') 'read-boundary fallback retains observed private header without inventing encryption'
     $privateRoot=Read-HygieneDerElement $keyDer 0
     $privateVersion=Read-HygieneDerElement $keyDer $privateRoot.content
     $privateModulus=Read-HygieneDerElement $keyDer $privateVersion.end
@@ -313,8 +325,15 @@ try {
         Assert-HygieneTest ($read.private_key -eq $true -and $read.permissions -eq 'exposed') 'locked handle reader returns key and ACL facts'
         $cfg.max_file_size=1024
         $oversized=Read-HygieneFile $privatePath $cfg (New-HygieneReport $cfg) $installed
-        Assert-HygieneTest ($null -eq $oversized.sha256 -and $null -ne $oversized.error) 'oversized candidate is unknown with no hash'
+        Assert-HygieneTest ($null -eq $oversized.sha256 -and $null -ne $oversized.error -and $oversized.private_key -eq $true) 'oversized candidate is unknown with no hash'
         $cfg.max_file_size=2097152
+        $budgetPath=Join-Path $temporary 'private-first.backup'
+        [IO.File]::WriteAllText($budgetPath,$keyPem+[Environment]::NewLine+$pem)
+        $cfg.content_scan_bytes=1024; $cfg.max_read_bytes=1024
+        $budgetReport=New-HygieneReport $cfg
+        $budgetRecord=Read-HygieneFile $budgetPath $cfg $budgetReport $installed
+        Assert-HygieneTest ($budgetRecord.private_key -eq $true -and $budgetRecord.error -eq 'read_budget' -and -not $budgetReport.scan.complete) 'native read-budget abort retains private prefix evidence'
+        $cfg.content_scan_bytes=65536; $cfg.max_read_bytes=1073741824
         $missing=Get-HygieneDacl (Join-Path $temporary 'missing.key') $trusted
         Assert-HygieneTest ($missing.status -eq 'unknown') 'ACL lookup failure unknown'
         $junction=Join-Path $temporary 'junction'

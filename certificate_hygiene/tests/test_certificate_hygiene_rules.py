@@ -21,6 +21,21 @@ class Form:
             setattr(self, key, value)
 
 
+class LengthValidator(Form):
+    """Model the public length-validator contract without losing an unset minimum."""
+
+    def __init__(self, min_value=None, max_value=None):
+        super().__init__(min_value=min_value, max_value=max_value)
+        self.range = (min_value, max_value)
+
+    def __call__(self, value):
+        length = len(value)
+        if self.min_value is not None and length < self.min_value:
+            raise ValueError("Too few elements")
+        if self.max_value is not None and length > self.max_value:
+            raise ValueError("Too many elements")
+
+
 class DefaultValue:
     """Expose the public form prefill value without importing a Checkmk site."""
 
@@ -45,7 +60,7 @@ def rules(monkeypatch):
         setattr(forms, name, Form)
     forms.DefaultValue = DefaultValue
     validators = sys.modules["cmk.rulesets.v1.form_specs.validators"]
-    validators.LengthInRange = Form
+    validators.LengthInRange = LengthValidator
     validators.NumberInRange = Form
     specs = sys.modules["cmk.rulesets.v1.rule_specs"]
     specs.CheckParameters = Form
@@ -88,7 +103,7 @@ def test_public_certificate_assignment_noise_is_opt_in(rules):
 def test_approval_list_is_bounded_and_exposes_only_exact_file_exceptions(rules):
     form = rules._form().elements["approved_files"].parameter_form
     bounds = form.custom_validate[0]
-    assert (bounds.min_value, bounds.max_value) == (0, 1000)
+    assert (bounds.min_value, bounds.max_value) == (None, 1000)
     assert set(form.element_template.elements) == {
         "path", "sha256", "expires", "owner", "reason", "allow_ca_key", "allow_duplicate",
     }
@@ -108,3 +123,32 @@ def test_approval_requires_identity_digest_expiry_and_accountability(rules, name
 def test_additional_sensitive_roles_are_never_granted_by_default(rules, name):
     form = rules._approval().elements[name].parameter_form
     assert form.prefill.value is False
+
+
+@pytest.mark.parametrize("count", [0, 1, 1000])
+def test_approval_list_accepts_empty_default_and_bounded_values(rules, count):
+    validators = rules._form().elements["approved_files"].parameter_form.custom_validate
+    for validate in validators:
+        validate([{}] * count)
+
+
+def test_approval_limit_still_rejects_an_oversized_list(rules):
+    validators = rules._form().elements["approved_files"].parameter_form.custom_validate
+    with pytest.raises(ValueError, match="Too many elements"):
+        for validate in validators:
+            validate([{}] * 1001)
+
+
+def test_checkmk_24_legacy_conversion_allows_empty_approval_default(rules):
+    """An explicit minimum, even zero, forbids [] in Checkmk 2.4's List adapter.
+
+    See v2.4.0p34 cmk/gui/utils/rule_specs/legacy_converter.py:
+    _get_allow_empty_conf selects every LengthInRange whose lower bound is not
+    None, then sets allow_empty=False. The upper-only bound works in both APIs.
+    """
+    validators = rules._form().elements["approved_files"].parameter_form.custom_validate
+    requires_nonempty = any(
+        isinstance(validate, LengthValidator) and validate.range[0] is not None
+        for validate in validators
+    )
+    assert requires_nonempty is False

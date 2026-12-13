@@ -714,6 +714,19 @@ function Get-HygienePfxPrivateIdentity {
     finally { if ($null -ne $privateObject) { $privateObject.Dispose() } }
 }
 
+function Set-HygienePrivateHeaderEvidence {
+    <# Preserve observed private material when a complete read/parse is unavailable. #>
+    param([object]$Record,[byte[]]$Prefix)
+    if ($null -eq $Prefix -or $Prefix.Length -eq 0 -or $Record.private_key -eq $true) { return }
+    $pattern='-----BEGIN (?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY-----'
+    if ([regex]::IsMatch([Text.Encoding]::ASCII.GetString($Prefix),$pattern,
+        [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1))) {
+        $Record.private_key=$true; $Record.encrypted=$null
+        $Record.kind='private_key'; $Record.is_ca_key=$null
+        if ($null -eq $Record.error) { $Record.error='private_key_inspection_incomplete' }
+    }
+}
+
 function ConvertFrom-HygieneMaterial {
     <# Parse public metadata; failed container decoding must never mean encrypted-safe. #>
     param([byte[]]$Bytes, [string]$Path, [Collections.Generic.HashSet[string]]$Installed)
@@ -724,7 +737,13 @@ function ConvertFrom-HygieneMaterial {
     $text = [Text.Encoding]::ASCII.GetString($Bytes)
     $pattern = '(?s)-----BEGIN (?<label>[A-Z0-9 ]{1,40})-----(?<body>.*?)-----END \k<label>-----'
     $pem = [regex]::new($pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant, [timespan]::FromSeconds(1))
-    $private = $false; $unencrypted = $false; $encrypted = $false; $unknownKey = $false
+    $privatePattern='(?s)(?=-----BEGIN (?<label>(?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY)-----(?<body>.*?)-----END \k<label>-----)'
+    $privatePem=[regex]::new($privatePattern,[Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1))
+    $privateHeaderPattern='-----BEGIN (?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY-----'
+    $privateHeaderCount=[regex]::Matches($text,$privateHeaderPattern,
+        [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1)).Count
+    $private = $privateHeaderCount -gt 0
+    $unencrypted = $false; $encrypted = $false; $unknownKey = $private
     $caPrivate = $false; $parsedCert = $false; $containerOpened=$false
     $container = $Path -match '(?i)\.(?:pfx|p12|pkcs12|jks|jceks|keystore|bks)(?:\.[^\\/]*)?$'
     $contentType = [Security.Cryptography.X509Certificates.X509ContentType]::Unknown
@@ -735,28 +754,27 @@ function ConvertFrom-HygieneMaterial {
         $pemMatches = $pem.Matches($text)
         # Read all key headers before certificate decoding: an earlier invalid
         # certificate must never hide a later private key in the same file.
-        $processedKeyBlocks=0
-        foreach ($candidateBlock in $pemMatches) {
+        $processedKeyBlocks=0; $invalidPrivate=$false
+        # A separate overlapping private-block search cannot be masked by a
+        # malformed outer CERTIFICATE or PRIVATE block. Header counts also retain
+        # positive evidence when an END marker is absent entirely.
+        foreach ($candidateBlock in $privatePem.Matches($text)) {
+            if ($processedKeyBlocks -ge 128) { $invalidPrivate=$true; $record.error='private_key_identity_limit'; break }
+            $processedKeyBlocks++
             $label=$candidateBlock.Groups['label'].Value
-            if ($label -match '^(?:(?:RSA|EC|DSA|ENCRYPTED|OPENSSH) )?PRIVATE KEY$') {
-                $private=$true
-                if (++$processedKeyBlocks -gt 128) {
-                    if ($label -eq 'ENCRYPTED PRIVATE KEY' -or $candidateBlock.Groups['body'].Value -match '(?i)Proc-Type:\s*4,ENCRYPTED') { $encrypted=$true }
-                    elseif ($label -eq 'OPENSSH PRIVATE KEY') { $unknownKey=$true }
-                    else { $unencrypted=$true }
-                    $record.error='private_key_identity_limit'
-                    continue
+            try {
+                $isEncrypted=Get-HygienePemKeyEncryption $label $candidateBlock.Groups['body'].Value
+                if ($isEncrypted) { $encrypted=$true } else {
+                    $unencrypted=$true
+                    $keyIdentity=Get-HygienePemKeyIdentity $candidateBlock.Groups['body'].Value
+                    if ($keyIdentity) { [void]$keys.Add($keyIdentity) }
+                    else { $record.error='key_identity_unresolved' }
                 }
-                try {
-                    $isEncrypted=Get-HygienePemKeyEncryption $label $candidateBlock.Groups['body'].Value
-                    if ($isEncrypted) { $encrypted=$true } else {
-                        $unencrypted=$true
-                        $keyIdentity=Get-HygienePemKeyIdentity $candidateBlock.Groups['body'].Value
-                        if ($keyIdentity) { [void]$keys.Add($keyIdentity) }
-                        else { $record.error='key_identity_unresolved' }
-                    }
-                } catch { $unknownKey=$true; $record.error='private_key_parse_failed' }
-            }
+            } catch { $invalidPrivate=$true; $record.error='private_key_parse_failed' }
+        }
+        $unknownKey=$invalidPrivate -or $privateHeaderCount -gt $processedKeyBlocks
+        if ($privateHeaderCount -gt $processedKeyBlocks -and $null -eq $record.error) {
+            $record.error='private_key_block_incomplete'
         }
         if ($pemMatches.Count -gt 128) { throw 'pem_block_limit' }
         foreach ($match in $pemMatches) {
@@ -820,7 +838,7 @@ function ConvertFrom-HygieneMaterial {
                     if ($keyIdentity) { [void]$keys.Add($keyIdentity) } else { $record.error='key_identity_unresolved' }
                 }
                 elseif ($derKey -eq 'encrypted') { $private=$true; $encrypted=$true }
-                else { $record.error='unsupported_or_invalid_material' }
+                else { if ($null -eq $record.error) { $record.error='unsupported_or_invalid_material' } }
             }
         } elseif (-not $private -and -not $parsedCert) { $record.error='unsupported_pem_material' }
     } catch {
@@ -894,7 +912,7 @@ function Get-HygieneRoots {
 function Read-HygieneFile {
     <# Keep one no-reparse handle across sniffing, hashing and parsing. #>
     param([string]$Path, [hashtable]$Configuration, [object]$Report, [Collections.Generic.HashSet[string]]$Installed)
-    $stream=$null; $bytes=$null; $prefix=$null; $candidate=$false
+    $stream=$null; $bytes=$null; $prefix=$null; $candidate=$false; $record=$null
     try {
         $stream = [CertificateHygiene.NativeFile]::OpenLocalRegular($Path)
         $prefixLength = [int][math]::Min($stream.Length, $Configuration.content_scan_bytes)
@@ -911,6 +929,7 @@ function Read-HygieneFile {
         if (-not $candidate) { return $null }
         if ($stream.Length -gt $Configuration.max_file_size) {
             $record=New-HygieneFileRecord $Path; $record.error='oversized'
+            Set-HygienePrivateHeaderEvidence $record $prefix
             Add-HygieneError $Report 'candidate_oversized' $Path
             return $record
         }
@@ -940,8 +959,10 @@ function Read-HygieneFile {
         $code=if ($_.Exception.Message -eq 'read_budget') { 'read_budget' } else { 'file_unreadable_or_changed' }
         Add-HygieneError $Report $code $Path
         if ($code -eq 'read_budget') { $Report.scan.limit_reached=$true }
-        if ($candidate -or (Test-HygieneCandidate ([byte[]]@()) $Path)) {
-            $record=New-HygieneFileRecord $Path; $record.error=$code
+        if ($candidate -or (Test-HygieneCandidate ([byte[]]@($prefix)) $Path)) {
+            if ($null -eq $record) { $record=New-HygieneFileRecord $Path }
+            $record.error=$code
+            Set-HygienePrivateHeaderEvidence $record $prefix
             return $record
         }
         return $null
