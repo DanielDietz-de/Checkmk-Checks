@@ -83,7 +83,7 @@ exception text in the protocol. The Checkmk server independently validates it.
 - Checkmk agent-based API v2 and rulesets API v1. The repository runtime matrix
   installs and exercises the package on **2.4.0p34 and 2.5.0p9**; other patches
   within the declared range are not separately certified.
-- Linux: Python 3.9+ and OpenSSL at `/usr/bin/openssl`; a POSIX local filesystem
+- Linux: Python 3.9+ and OpenSSL 3.0+ at `/usr/bin/openssl`; a POSIX local filesystem
   with usable file descriptors and POSIX ACL xattr semantics. Use root for
   intended whole-host coverage. The collector has no third-party Python dependency.
 - Windows recommended deployment: PowerShell 7.5+ with .NET 9+ and a Checkmk

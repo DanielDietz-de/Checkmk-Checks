@@ -52,8 +52,9 @@ function ConvertTo-TestRsaPrivateDer {
 
 function New-TestCertificate {
     param([bool]$Ca=$false,[Security.Cryptography.RSA]$ExistingKey=$null)
-    $key=if ($null -ne $ExistingKey) { $ExistingKey } else { [Security.Cryptography.RSA]::Create() }
-    $key.KeySize=2048
+    if ($null -ne $ExistingKey) { $key=$ExistingKey }
+    elseif ($env:OS -eq 'Windows_NT') { $key=[Security.Cryptography.RSACng]::new(2048) }
+    else { $key=[Security.Cryptography.RSA]::Create(); $key.set_KeySize(2048) }
     $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new(
         'CN=certificate-hygiene-test.invalid', $key, [Security.Cryptography.HashAlgorithmName]::SHA256,
         [Security.Cryptography.RSASignaturePadding]::Pkcs1)
