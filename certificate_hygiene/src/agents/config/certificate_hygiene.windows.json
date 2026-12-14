@@ -12,5 +12,7 @@
   "max_candidates": 1000,
   "max_file_size": 2097152,
   "content_scan_bytes": 65536,
-  "max_read_bytes": 1073741824
+  "max_read_bytes": 1073741824,
+  "use_index_hints": false,
+  "approved_files": []
 }

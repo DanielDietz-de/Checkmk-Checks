@@ -6,13 +6,18 @@ Untrusted file bytes go only to fixed OpenSSL commands or bounded ASN.1 readers;
 the emitted JSON contains metadata, never file contents, private keys or stderr.
 References in root-controlled configuration are declarations, not proof of a
 running service. Public-key hashes identify matching CA keys without mistaking
-a leaf key plus an intermediate chain for a CA private key.
+a leaf key plus an intermediate chain for a CA private key. Root-controlled
+finding approvals are transported as declarations; they never filter file facts
+or collection errors on this host.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import calendar
+import concurrent.futures
 import datetime
 import errno
 import hashlib
@@ -27,7 +32,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_CONFIG = "/etc/check_mk/certificate_hygiene.json"
 OPENSSL = "/usr/bin/openssl"
 MAX_REPORT = 4 * 1024 * 1024
@@ -35,6 +40,14 @@ MAX_ERRORS = 100
 MAX_CERTIFICATES = 10000
 MAX_DEPTH = 128
 CERT_LIMIT = 64
+FINDING_CODES = frozenset({
+    "key_exposure", "file_replaceable", "permissions_unknown", "inspection_failed",
+    "unassigned_private_key", "private_key_protection_unknown", "unassigned_encrypted_key",
+    "unapproved_key_container", "container_unknown", "unparsed_candidate",
+    "unassigned_public_certificate", "ca_private_key", "weak_certificate_crypto",
+    "certificate_not_yet_valid", "certificate_expired", "certificate_expiry",
+    "duplicate_key_material",
+})
 HEADER = re.compile(br"-----BEGIN ([A-Z0-9 ]{1,40})-----")
 EXTENSIONS = {".pem", ".crt", ".cer", ".der", ".key", ".pfx", ".p12",
               ".p7b", ".p7c", ".p7s", ".jks", ".keystore", ".pse"}
@@ -63,6 +76,8 @@ DEFAULTS = {
     "max_read_bytes": 1073741824,
     "allowed_group_ids": [0],
     "known_used_files": [],
+    "use_index_hints": False,
+    "approved_files": [],
 }
 
 
@@ -107,6 +122,56 @@ def absolute_path(value: object) -> str:
     return os.path.normpath(value)
 
 
+def validate_approved_files(value: object) -> list[dict]:
+    """Normalize exact, expiring finding declarations without applying policy.
+
+    These operator declarations are transported unchanged in meaning. A file's
+    content, permissions, protection state and inspection errors are still read
+    and reported independently; the Checkmk server decides any acceptance.
+    """
+    if not isinstance(value, list) or len(value) > 1000:
+        raise ScanError("invalid_approved_files")
+    normalized = []
+    seen = set()
+    fields = {"path", "sha256", "owner", "reason", "expires", "finding_codes"}
+    for entry in value:
+        if not isinstance(entry, dict) or set(entry) != fields:
+            raise ScanError("invalid_file_approval")
+        path = absolute_path(entry["path"])
+        if (path != entry["path"] or path == "/"
+                or any(character in path for character in "*?[]")):
+            raise ScanError("invalid_approval_path")
+        digest = entry["sha256"]
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None:
+            raise ScanError("invalid_approval_hash")
+        digest = digest.lower()
+        for field in ("owner", "reason"):
+            text = entry[field]
+            if (not isinstance(text, str) or not text.strip() or len(text) > 512
+                    or any(ord(char) < 32 or ord(char) == 127 for char in text)):
+                raise ScanError("invalid_approval_text")
+        expires = entry["expires"]
+        if not isinstance(expires, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", expires) is None:
+            raise ScanError("invalid_approval_expiry")
+        try:
+            datetime.date.fromisoformat(expires)
+        except ValueError:
+            raise ScanError("invalid_approval_expiry") from None
+        codes = entry["finding_codes"]
+        if (not isinstance(codes, list) or not 1 <= len(codes) <= len(FINDING_CODES)
+                or any(not isinstance(code, str) or code not in FINDING_CODES for code in codes)
+                or len(codes) != len(set(codes))):
+            raise ScanError("invalid_approval_codes")
+        identity = (path, digest)
+        if identity in seen:
+            raise ScanError("duplicate_file_approval")
+        seen.add(identity)
+        normalized.append({"path": path, "sha256": digest,
+                           "owner": entry["owner"], "reason": entry["reason"],
+                           "expires": expires, "finding_codes": sorted(codes)})
+    return normalized
+
+
 def validate_config(value: dict) -> dict:
     """Validate all configuration types and bounds; an empty scope never succeeds."""
     if set(value) - set(DEFAULTS):
@@ -125,9 +190,9 @@ def validate_config(value: dict) -> dict:
     if "/" in result["excluded_paths"]:
         raise ScanError("root_cannot_be_excluded")
     ranges = {
-        "max_seconds": (1, 3600), "max_files": (1, 2000000),
-        "max_candidates": (1, 1000), "max_file_size": (1024, 8388608),
-        "content_scan_bytes": (1024, 1048576), "max_read_bytes": (1024, 4294967296),
+        "max_seconds": (1, 7200), "max_files": (1, 10000000),
+        "max_candidates": (1, 5000), "max_file_size": (1024, 8388608),
+        "content_scan_bytes": (1024, 1048576), "max_read_bytes": (1024, 68719476736),
     }
     for key, (low, high) in ranges.items():
         number = result[key]
@@ -135,6 +200,8 @@ def validate_config(value: dict) -> dict:
             raise ScanError("invalid_" + key)
     if result["content_scan_bytes"] > result["max_file_size"]:
         raise ScanError("sniff_exceeds_file_bound")
+    if type(result["use_index_hints"]) is not bool:
+        raise ScanError("invalid_use_index_hints")
     groups = result["allowed_group_ids"]
     if (not isinstance(groups, list) or len(groups) > 64
             or any(type(gid) is not int or not 0 <= gid < 2**32 for gid in groups)):
@@ -155,6 +222,9 @@ def validate_config(value: dict) -> dict:
         seen.add(path)
         normalized.append({"path": path, "purpose": purpose})
     result["known_used_files"] = normalized
+    result["approved_files"] = validate_approved_files(result["approved_files"])
+    if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 65536:
+        raise ScanError("config_too_large")
     return result
 
 
@@ -526,15 +596,204 @@ def binary_hint(data: bytes | bytearray) -> str | None:
     return None
 
 
+def pem_payload(block: bytes, label: str) -> bytes:
+    """Decode one complete bounded PEM envelope without executing key operations."""
+    opening = b"-----BEGIN " + label.encode("ascii") + b"-----"
+    closing = b"-----END " + label.encode("ascii") + b"-----"
+    if not block.startswith(opening) or not block.rstrip().endswith(closing):
+        raise ScanError("incomplete_private_envelope")
+    body = block[len(opening):block.rfind(closing)]
+    # Traditional PEM metadata precedes a blank line and is not base64 data.
+    if b"Proc-Type:" in body or b"DEK-Info:" in body:
+        body = re.split(br"\r?\n[ \t]*\r?\n", body, maxsplit=1)[-1]
+    try:
+        decoded = base64.b64decode(re.sub(br"\s+", b"", body), validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ScanError("invalid_private_envelope") from exc
+    if not decoded:
+        raise ScanError("empty_private_envelope")
+    return decoded
+
+
+def encrypted_der_key(data: bytes) -> bool:
+    """Recognize a complete PKCS8 EncryptedPrivateKeyInfo, not password strength.
+
+    Restrict the AlgorithmIdentifier to known password-encryption OIDs; a random
+    sequence with an octet string is not sufficient private-key evidence.
+    """
+    try:
+        tag, body, _encoded, end = tlv(data)
+        fields = children(body, 3)
+        if tag != 0x30 or end != len(data) or len(fields) != 2:
+            return False
+        algorithm, ciphertext = fields
+        if algorithm[0] != 0x30 or ciphertext[0] != 4 or not ciphertext[1]:
+            return False
+        identifier = children(algorithm[1], 3)
+        if len(identifier) != 2 or identifier[0][0] != 6 or identifier[1][0] != 0x30:
+            return False
+        method = oid(identifier[0][1])
+        parameters = children(identifier[1][1], 8)
+        if method == "1.2.840.113549.1.5.13":
+            if len(parameters) != 2 or any(item[0] != 0x30 for item in parameters):
+                return False
+            derivation = children(parameters[0][1], 3)
+            cipher = children(parameters[1][1], 3)
+            if (len(derivation) != 2 or derivation[0][0] != 6
+                    or derivation[1][0] != 0x30 or len(cipher) != 2
+                    or cipher[0][0] != 6 or cipher[1][0] != 4):
+                return False
+            method = oid(derivation[0][1])
+            kdf = children(derivation[1][1], 6)
+            if not kdf or kdf[0][0] != 4 or not kdf[0][1]:
+                return False
+
+            def positive(item: tuple[int, bytes, bytes]) -> bool:
+                return (item[0] == 2 and 1 <= len(item[1]) <= 8
+                        and not item[1][0] & 128 and int.from_bytes(item[1], "big") > 0)
+
+            if method == "1.2.840.113549.1.5.12":
+                if not 2 <= len(kdf) <= 4 or not positive(kdf[1]):
+                    return False
+                optional = kdf[2:]
+                if optional and optional[0][0] == 2:
+                    if not positive(optional.pop(0)):
+                        return False
+                if optional:
+                    if len(optional) != 1 or optional[0][0] != 0x30:
+                        return False
+                    prf = children(optional[0][1], 3)
+                    if (not 1 <= len(prf) <= 2 or prf[0][0] != 6
+                            or oid(prf[0][1]) not in {
+                                "1.2.840.113549.2." + str(value) for value in (7, 8, 9, 10, 11)}
+                            or len(prf) == 2 and (prf[1][0] != 5 or prf[1][1])):
+                        return False
+            elif method == "1.3.6.1.4.1.11591.4.11":
+                if not 4 <= len(kdf) <= 5 or not all(positive(item) for item in kdf[1:]):
+                    return False
+                cost = int.from_bytes(kdf[1][1], "big")
+                if cost < 2 or cost & (cost - 1):
+                    return False
+            else:
+                return False
+            iv_sizes = {"2.16.840.1.101.3.4.1.2": 16, "2.16.840.1.101.3.4.1.22": 16,
+                        "2.16.840.1.101.3.4.1.42": 16, "1.2.840.113549.3.7": 8}
+            block = iv_sizes.get(oid(cipher[0][1]))
+            return bool(block and len(cipher[1][1]) == block
+                        and len(ciphertext[1]) % block == 0)
+        legacy = {"1.2.840.113549.1.5." + str(value) for value in (1, 3, 4, 6, 10, 11)}
+        legacy.update("1.2.840.113549.1.12.1." + str(value) for value in range(1, 7))
+        return (method in legacy and len(parameters) == 2
+                and parameters[0][0] == 4 and bool(parameters[0][1])
+                and parameters[1][0] == 2 and bool(parameters[1][1]))
+    except (ScanError, IndexError, ValueError):
+        return False
+
+
+def openssh_key_encryption(data: bytes) -> bool | None:
+    """Classify a bounded OpenSSH envelope from cipher/KDF fields, without decrypting.
+
+    Unknown ciphers, inconsistent metadata or incomplete envelopes remain unknown.
+    This does not derive a TLS SPKI identity from an SSH public key.
+    """
+    magic = b"openssh-key-v1\x00"
+    if not data.startswith(magic):
+        return None
+    offset = len(magic)
+
+    def number() -> int:
+        nonlocal offset
+        if offset + 4 > len(data):
+            raise ScanError("short_openssh_envelope")
+        result = int.from_bytes(data[offset:offset + 4], "big")
+        offset += 4
+        return result
+
+    def field() -> bytes:
+        nonlocal offset
+        length = number()
+        if length > len(data) - offset:
+            raise ScanError("short_openssh_envelope")
+        result = data[offset:offset + length]
+        offset += length
+        return result
+
+    try:
+        cipher, kdf, options = field(), field(), field()
+        count = number()
+        if not 1 <= count <= CERT_LIMIT:
+            return None
+        for _index in range(count):
+            if not field():
+                return None
+        private = field()
+        # Authenticated OpenSSH ciphers append their authentication tag after
+        # the length-prefixed encrypted private-key payload.
+        tag_size = 16 if cipher in {b"aes128-gcm@openssh.com", b"aes256-gcm@openssh.com",
+                                   b"chacha20-poly1305@openssh.com"} else 0
+        if offset + tag_size != len(data) or len(private) < 16:
+            return None
+        if cipher == b"none":
+            if kdf != b"none" or options or private[:4] != private[4:8]:
+                return None
+            return False
+        ciphers = {b"aes128-ctr", b"aes192-ctr", b"aes256-ctr", b"aes128-cbc",
+                   b"aes192-cbc", b"aes256-cbc", b"3des-cbc",
+                   b"aes128-gcm@openssh.com", b"aes256-gcm@openssh.com",
+                   b"chacha20-poly1305@openssh.com"}
+        if cipher not in ciphers or kdf != b"bcrypt" or len(options) < 9:
+            return None
+        salt_size = int.from_bytes(options[:4], "big")
+        if not 1 <= salt_size <= 1024 or len(options) != 8 + salt_size:
+            return None
+        return True if int.from_bytes(options[-4:], "big") > 0 else None
+    except ScanError:
+        return None
+
+
+def pem_key_encryption(label: str, block: bytes) -> bool | None:
+    """Return proven encryption-envelope state; malformed labels are not protection."""
+    try:
+        payload = pem_payload(block, label)
+        if label == "ENCRYPTED PRIVATE KEY":
+            return True if encrypted_der_key(payload) else None
+        if label == "OPENSSH PRIVATE KEY":
+            return openssh_key_encryption(payload)
+        proc = re.search(br"(?im)^Proc-Type:\s*4,\s*ENCRYPTED\s*$", block)
+        dek = re.search(br"(?im)^DEK-Info:\s*([A-Z0-9-]+),([A-F0-9]+)\s*$", block)
+        if proc or b"DEK-Info:" in block:
+            if not proc or not dek:
+                return None
+            iv_bytes = {b"AES-128-CBC": 16, b"AES-192-CBC": 16, b"AES-256-CBC": 16,
+                        b"DES-EDE3-CBC": 8, b"DES-CBC": 8}
+            size = iv_bytes.get(dek.group(1).upper())
+            return True if (size and len(dek.group(2)) == 2 * size
+                            and len(payload) % size == 0) else None
+    except ScanError:
+        return None
+    # Plain PEM envelopes still require a successful private-key parse.
+    return None
+
+
 def private_header_evidence(data: bytes | bytearray) -> dict:
-    """Retain positive private-key evidence when a content/resource parse fails."""
-    labels = [match.group(1).decode("ascii") for match in HEADER.finditer(data)]
-    private = [label for label in labels if label.endswith("PRIVATE KEY")]
-    if not private:
+    """Retain private evidence without mistaking an unparsed header for encryption."""
+    evidence = []
+    for match in HEADER.finditer(data):
+        label = match.group(1).decode("ascii")
+        if not label.endswith("PRIVATE KEY"):
+            continue
+        if len(evidence) >= CERT_LIMIT:
+            evidence.append(None)
+            break
+        ending = b"-----END " + match.group(1) + b"-----"
+        end = data.find(ending, match.end())
+        block = bytes(data[match.start():end + len(ending)]) if end >= 0 else b""
+        evidence.append(pem_key_encryption(label, block) if block else None)
+    if not evidence:
         return {}
-    protected = all(label.startswith("ENCRYPTED ") for label in private)
-    return {"kind": "encrypted_private_key" if protected else "private_key",
-            "private_key": True, "encrypted": True if protected else None}
+    protection = False if False in evidence else (True if all(value is True for value in evidence) else None)
+    return {"kind": "encrypted_private_key" if protection is True else "private_key",
+            "private_key": True, "encrypted": protection}
 
 
 def retention_priority(record: dict, ca_fingerprints: set[str] | None = None) -> int:
@@ -606,6 +865,95 @@ def acl_access(descriptor: int, owner: int, group: int, mode: int,
     return read, write, details[:20]
 
 
+def locate_hints(timeout: float) -> tuple[str, str, list[str]]:
+    """Query an optional trusted local index with a fixed pattern and hard bounds.
+
+    Index data is only a list of untrusted path hints. No database is created or
+    refreshed, and query failure does not invalidate an independent full walk.
+    """
+    provider = "none"
+    executable = None
+    for candidate in ("/usr/bin/plocate", "/usr/bin/locate"):
+        try:
+            resolved = os.path.realpath(candidate)
+            parent = open_directory(str(Path(resolved).parent), protected=True)
+            try:
+                descriptor = os.open(Path(resolved).name, os.O_RDONLY | os.O_NOFOLLOW,
+                                     dir_fd=parent)
+                try:
+                    info = os.fstat(descriptor)
+                    safe = stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+                finally:
+                    os.close(descriptor)
+            finally:
+                os.close(parent)
+            if safe:
+                executable = resolved
+                provider = "plocate" if candidate.endswith("/plocate") else "locate"
+                break
+        except (OSError, ScanError):
+            continue
+    if executable is None:
+        return provider, "unavailable", []
+    if timeout <= 0:
+        return provider, "failed", []
+    pattern = r"\.(pem|crt|cer|der|key|pfx|p12|p7b|p7c|p7s|jks|keystore|pse)(\.[^/]*)?$"
+    process = None
+    output = {"out": bytearray(), "err": bytearray()}
+    try:
+        process = subprocess.Popen(
+            [executable, "--null", "--ignore-case", "--limit", "2048", "--regex", pattern],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            close_fds=True, start_new_session=True,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"},
+        )
+        end = time.monotonic() + min(timeout, 5.0)
+        with selectors.DefaultSelector() as selector:
+            for pipe, label in ((process.stdout, "out"), (process.stderr, "err")):
+                os.set_blocking(pipe.fileno(), False)
+                selector.register(pipe, selectors.EVENT_READ, label)
+            while selector.get_map():
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise ScanError("index_query_timeout")
+                for key, _mask in selector.select(min(0.1, remaining)):
+                    chunk = os.read(key.fd, 16384)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        key.fileobj.close()
+                        continue
+                    limit = 2 * 1024 * 1024 if key.data == "out" else 8192
+                    if len(output[key.data]) + len(chunk) > limit:
+                        raise ScanError("index_output_bound")
+                    output[key.data].extend(chunk)
+        code = process.wait(timeout=max(0.01, end - time.monotonic()))
+        raw = bytes(output["out"])
+        if code not in (0, 1) or output["err"] or (raw and not raw.endswith(b"\x00")):
+            return provider, "failed", []
+        values = raw.split(b"\x00")[:-1] if raw else []
+        if len(values) > 2048:
+            return provider, "failed", []
+        paths = []
+        for value in values:
+            try:
+                path = absolute_path(os.fsdecode(value))
+            except ScanError:
+                continue
+            if path not in paths:
+                paths.append(path)
+        return provider, "used", paths
+    except (OSError, ScanError, subprocess.TimeoutExpired):
+        return provider, "failed", []
+    finally:
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=2)
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None and not pipe.closed:
+                    pipe.close()
+
+
 class Collector:
     """Collect file metadata inside a bounded, explicitly reported local scope."""
 
@@ -618,18 +966,29 @@ class Collector:
         self.unverified_acls = []
         self.certificate_count = 0
         self.ca_fingerprints = set()
+        self.records_by_path = {}
+        self.discovery_source = "filesystem"
+        self.index_executor = None
+        self.index_future = None
+        self.index_consumed = False
+        self.processing_index = False
         self.references = {entry["path"]: entry["purpose"]
                            for entry in self.config["known_used_files"]}
         self.excluded = list(self.config["excluded_paths"])
         self.report = {"schema_version": 1, "collector_version": VERSION,
                        "platform": "linux", "observed_at": time.time(),
+                       "approved_files": self.config["approved_files"],
                        "scan": {"complete": False, "roots": [], "excluded_paths": [],
                                 "scanned_files": 0, "candidate_files": 0, "error_count": 0,
                                 "skipped_files": 0, "duration_seconds": 0.0, "errors": [],
                                 "limit_reached": False,
                                 "content_scan_bytes": self.config["content_scan_bytes"],
                                 "max_file_size": self.config["max_file_size"],
-                                "total_read_bytes": 0},
+                                "total_read_bytes": 0,
+                                "limits": {key: self.config[key] for key in (
+                                    "max_seconds", "max_files", "max_candidates", "max_read_bytes")},
+                                "index": {"provider": "none", "status": "disabled",
+                                          "candidates": 0, "inspected": 0}},
                        "files": []}
 
     def error(self, code: str, path: str = "") -> None:
@@ -643,11 +1002,89 @@ class Collector:
         """Abort cooperatively at a scan bound; no failed scan is published as OK."""
         if time.monotonic() >= self.deadline:
             raise LimitReached(code)
+        self.consume_index()
 
     def is_excluded(self, path: str) -> bool:
         """Match whole path boundaries rather than unsafe string prefixes."""
         return any(path == item or path.startswith(item.rstrip("/") + "/")
                    for item in self.excluded)
+
+    def start_index(self) -> None:
+        """Overlap a single bounded optional index query with filesystem traversal."""
+        if self.config["use_index_hints"]:
+            self.index_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            self.index_future = self.index_executor.submit(
+                locate_hints, min(5.0, max(0.0, self.deadline - time.monotonic())))
+
+    def consume_index(self, wait: bool = False) -> None:
+        """Union index hints into current file evidence through the normal safe reader.
+
+        Only the main scan thread mutates report state. Every hinted path must
+        independently pass the current local scope and ancestor access checks.
+        """
+        if (self.index_future is None or self.index_consumed or self.processing_index
+                or not wait and not self.index_future.done()):
+            return
+        self.index_consumed = True
+        self.processing_index = True
+        try:
+            remaining = max(0.0, self.deadline - time.monotonic())
+            provider, status, paths = self.index_future.result(timeout=min(5.0, remaining))
+            paths = list(dict.fromkeys(paths))
+            index = self.report["scan"]["index"]
+            index.update(provider=provider, status=status, candidates=len(paths))
+            roots = self.report["scan"]["roots"]
+            self.discovery_source = "index"
+            for path in paths:
+                self.budget()
+                if (self.is_excluded(path) or not any(
+                        path.startswith(root.rstrip("/") + "/") for root in roots)):
+                    continue
+                if len(Path(path).parents) > MAX_DEPTH:
+                    continue
+                descriptor = None
+                try:
+                    inherited_write = False
+                    inherited_unknown = False
+                    owners = set()
+                    for ancestor in Path(path).parents:
+                        self.budget()
+                        ancestor_fd = open_directory(str(ancestor))
+                        try:
+                            info = os.fstat(ancestor_fd)
+                            owners.add(info.st_uid)
+                            try:
+                                _read, writable, _details = self.access(
+                                    ancestor_fd, info.st_uid, info.st_gid, info.st_mode,
+                                    str(ancestor), directory=True)
+                                inherited_write = inherited_write or bool(
+                                    writable and not info.st_mode & stat.S_ISVTX)
+                            except ScanError:
+                                inherited_unknown = True
+                        finally:
+                            os.close(ancestor_fd)
+                    descriptor = open_directory(str(Path(path).parent))
+                    snapshot = os.stat(Path(path).name, dir_fd=descriptor, follow_symlinks=False)
+                    if not stat.S_ISREG(snapshot.st_mode):
+                        continue
+                    index["inspected"] += 1
+                    self.scan_file(descriptor, Path(path).name, path, snapshot,
+                                   inherited_write, inherited_unknown, owners)
+                except LimitReached:
+                    raise
+                except (OSError, ScanError):
+                    # Stale/invalid index entries do not constrain the full walk.
+                    continue
+                finally:
+                    if descriptor is not None:
+                        os.close(descriptor)
+        except LimitReached:
+            raise
+        except (concurrent.futures.TimeoutError, OSError, ScanError, subprocess.TimeoutExpired):
+            self.report["scan"]["index"]["status"] = "failed"
+        finally:
+            self.discovery_source = "filesystem"
+            self.processing_index = False
 
     def access(self, descriptor: int, owner: int, group: int, mode: int,
                path: str, directory: bool = False) -> tuple[bool, bool, list[str]]:
@@ -671,7 +1108,9 @@ class Collector:
         try:
             return certificate_metadata(output)
         except ScanError as exc:
-            if str(exc) == "ec_curve_unresolved":
+            # A bounded parser stopping is a coverage gap, not ordinary
+            # malformed content that an exact-file finding acceptance can hide.
+            if str(exc) == "ec_curve_unresolved" or str(exc).endswith(("_bound", "_bounds", "_limit", "_limits", "_timeout")):
                 raise
             return None
         except (IndexError, ValueError):
@@ -697,7 +1136,7 @@ class Collector:
                   "references": [], "is_ca_key": None, "error": None}
         blocks, invalid = pem_blocks(data)
         private = False
-        encrypted = True
+        protections = []
         unsupported_key = False
         for label, block in blocks:
             if label in ("CERTIFICATE", "TRUSTED CERTIFICATE"):
@@ -708,14 +1147,26 @@ class Collector:
                     invalid = True
             elif label.endswith("PRIVATE KEY"):
                 private = True
-                protected = label.startswith("ENCRYPTED ") or bool(
-                    re.search(br"(?im)^Proc-Type:\s*4,\s*ENCRYPTED\s*$", block))
-                encrypted = encrypted and protected
-                if not protected:
+                protected = pem_key_encryption(label, block)
+                if protected is True and label != "OPENSSH PRIVATE KEY":
                     key_id = self.key_fingerprint(block, "PEM")
                     if key_id:
+                        protections.append(False)
                         result["key_fingerprints"].append(key_id)
                     else:
+                        protections.append(True)
+                elif protected is True:
+                    protections.append(True)
+                elif label == "OPENSSH PRIVATE KEY" and protected is False:
+                    protections.append(False)
+                    unsupported_key = True  # SSH identity is not an X.509 SPKI identity.
+                else:
+                    key_id = self.key_fingerprint(block, "PEM")
+                    if key_id:
+                        protections.append(False)
+                        result["key_fingerprints"].append(key_id)
+                    else:
+                        protections.append(None)
                         unsupported_key = True
             elif label in ("PKCS7", "CMS"):
                 code, public, _error = self.command(["pkcs7", "-print_certs"], block)
@@ -731,11 +1182,12 @@ class Collector:
                                 invalid = True
         if blocks:
             if private:
-                result.update(kind="encrypted_private_key" if encrypted else "private_key",
+                encrypted = (False if False in protections else
+                             (True if all(value is True for value in protections) else None))
+                result.update(kind="encrypted_private_key" if encrypted is True else "private_key",
                               private_key=True, encrypted=encrypted)
                 if unsupported_key:
-                    result.update(kind="private_key", encrypted=None,
-                                  error="private_key_format_unparsed")
+                    result["error"] = "private_key_format_unparsed"
             elif result["certificates"]:
                 result.update(kind="public_certificate", private_key=False, encrypted=False)
             else:
@@ -831,6 +1283,14 @@ class Collector:
             result.update(kind="public_certificate", private_key=False, encrypted=False,
                           certificates=[parsed])
             return result
+        if encrypted_der_key(data):
+            key_id = self.key_fingerprint(data, "DER")
+            if key_id:
+                result.update(kind="private_key", private_key=True, encrypted=False,
+                              key_fingerprints=[key_id])
+            else:
+                result.update(kind="encrypted_private_key", private_key=True, encrypted=True)
+            return result
         key_id = self.key_fingerprint(data, "DER")
         if key_id:
             result.update(kind="private_key", private_key=True, encrypted=False,
@@ -847,6 +1307,66 @@ class Collector:
     def add_file(self, record: dict) -> None:
         """Bound output without replacing observed private evidence with public data."""
         scan = self.report["scan"]
+        existing = self.records_by_path.get(record["path"])
+        if existing is not None:
+            observations = (existing, record)
+            sources = sorted({source for item in observations for source in item["discovery_sources"]})
+            selected = dict(record)
+            selected["discovery_sources"] = sources
+            permissions = {item["permissions"] for item in observations}
+            selected["permissions"] = ("exposed" if "exposed" in permissions else
+                                       "unknown" if "unknown" in permissions else "restricted")
+            selected["writable"] = any(item["writable"] for item in observations)
+            selected["permission_details"] = list(dict.fromkeys(
+                detail for item in observations for detail in item["permission_details"]))[:20]
+            selected["references"] = list(dict.fromkeys(
+                reference for item in observations for reference in item["references"]))[:64]
+            certificates = {cert["fingerprint"]: cert for item in observations for cert in item["certificates"]}
+            keys = list(dict.fromkeys(key for item in observations for key in item["key_fingerprints"]))
+            confirmed_private = any(item["private_key"] is True for item in observations)
+            selected["is_ca_key"] = (True if any(item["is_ca_key"] is True for item in observations)
+                                     or confirmed_private and any(
+                                         cert["is_ca"] and cert["key_fingerprint"] in keys
+                                         for cert in certificates.values()) else None)
+            if confirmed_private:
+                selected["private_key"] = True
+                if any(item["private_key"] is True and item["encrypted"] is False for item in observations):
+                    selected["encrypted"] = False
+                    selected["kind"] = ("container_private" if any(
+                        item["kind"] == "container_private" for item in observations) else "private_key")
+                elif any(item["private_key"] is None or item["private_key"] is True
+                         and item["encrypted"] is None for item in observations):
+                    selected.update(kind="private_key", encrypted=None)
+                else:
+                    selected.update(kind="encrypted_private_key", encrypted=True)
+            elif all(item["private_key"] is False for item in observations):
+                selected.update(kind="public_certificate", private_key=False, encrypted=False)
+            else:
+                selected.update(kind="container_unknown" if any(
+                    item["kind"] == "container_unknown" for item in observations) else "unparsed_certificate",
+                                private_key=None, encrypted=None)
+            self.ca_fingerprints.update(cert["key_fingerprint"] for cert in certificates.values()
+                                        if cert["is_ca"])
+            self.certificate_count -= len(existing["certificates"])
+            remaining = min(512, MAX_CERTIFICATES - self.certificate_count)
+            selected["certificates"] = sorted(certificates.values(), key=lambda cert: (
+                not (cert["is_ca"] and cert["key_fingerprint"] in keys), not cert["is_ca"], cert["fingerprint"]))[:remaining]
+            selected["key_fingerprints"] = keys[:128]
+            metadata_limited = len(certificates) > remaining or len(keys) > 128
+            changed = (existing["sha256"] is None or record["sha256"] is None
+                       or existing["sha256"] != record["sha256"]
+                       or existing["error"] is not None or record["error"] is not None
+                       or any(existing[field] != record[field] for field in (
+                           "permissions", "writable", "kind", "private_key", "encrypted")))
+            if changed or metadata_limited:
+                self.error("file_changed_between_sources", record["path"])
+                selected.update(sha256=None, error="file_changed_between_sources")
+            if metadata_limited:
+                self.error("merged_metadata_limit", record["path"])
+            self.certificate_count += len(selected["certificates"])
+            existing.clear()
+            existing.update(selected)
+            return
         scan["candidate_files"] += 1
         self.ca_fingerprints.update(cert["key_fingerprint"] for cert in record["certificates"]
                                     if cert["is_ca"])
@@ -858,6 +1378,7 @@ class Collector:
             if self.retention_priority(record) <= self.retention_priority(records[replace]):
                 raise LimitReached("candidate_limit")
             self.certificate_count -= len(records[replace]["certificates"])
+            self.records_by_path.pop(records[replace]["path"], None)
         remaining = MAX_CERTIFICATES - self.certificate_count
         certificate_limit = len(record["certificates"]) > remaining
         if certificate_limit:
@@ -868,12 +1389,14 @@ class Collector:
             records.append(record)
         else:
             records[replace] = record
+        self.records_by_path[record["path"]] = record
         if candidate_limit or certificate_limit:
             raise LimitReached("candidate_limit" if candidate_limit else "certificate_count_limit")
 
     def record(self, path: str, inherited_write: bool) -> dict:
         """Create a conservative candidate before any remaining read can fail."""
         return {"path": path, "sha256": None, "kind": "unparsed_certificate",
+                "discovery_sources": [self.discovery_source],
                 "private_key": None, "encrypted": None, "permissions": "unknown",
                 "writable": inherited_write, "permission_details": [],
                 "certificates": [], "key_fingerprints": [], "installed_match": None,
@@ -898,7 +1421,8 @@ class Collector:
                   parent_owners: set[int] | None = None) -> None:
         """Read a stable regular file via directory descriptor; classify only candidates."""
         scan = self.report["scan"]
-        scan["scanned_files"] += 1
+        if path not in self.records_by_path:
+            scan["scanned_files"] += 1
         if scan["scanned_files"] > self.config["max_files"]:
             raise LimitReached("file_limit")
         suffix = next((part.lower() for part in reversed(Path(name).suffixes[-3:])
@@ -1070,6 +1594,7 @@ class Collector:
             if len(self.excluded) > 1024:
                 raise ScanError("mount_exclusion_limit")
             scan["excluded_paths"] = self.excluded
+            self.start_index()
             attempted = 0
             for root in roots:
                 self.budget()
@@ -1104,6 +1629,7 @@ class Collector:
                     self.walk(descriptor, root, 0, ancestor_write, ancestor_unknown, ancestor_owners)
                 finally:
                     os.close(descriptor)
+            self.consume_index(wait=True)
             if not attempted:
                 self.error("empty_effective_scope")
         except LimitReached as exc:
@@ -1113,9 +1639,20 @@ class Collector:
             self.error(str(exc))
         except (OSError, ValueError, RecursionError):
             self.error("collector_failure")
+        finally:
+            if self.index_executor is not None:
+                self.index_executor.shutdown(wait=True, cancel_futures=True)
+                if not self.index_consumed:
+                    try:
+                        provider, status, paths = self.index_future.result()
+                        self.report["scan"]["index"].update(
+                            provider=provider, status=status, candidates=len(set(paths)))
+                    except (OSError, ScanError, subprocess.TimeoutExpired):
+                        self.report["scan"]["index"]["status"] = "failed"
         for record in self.report["files"]:
             if record["key_fingerprints"]:
-                matched = bool(self.ca_fingerprints.intersection(record["key_fingerprints"]))
+                matched = (record["is_ca_key"] is True or bool(
+                    self.ca_fingerprints.intersection(record["key_fingerprints"])))
                 record["is_ca_key"] = True if matched else None if record["error"] else False
         scan["complete"] = scan["error_count"] == 0 and not scan["limit_reached"]
         scan["duration_seconds"] = round(time.monotonic() - self.started, 3)
@@ -1133,6 +1670,9 @@ def encode_report(report: dict) -> str:
     scan["limit_reached"] = True
     scan["error_count"] += 1
     scan["errors"] = [{"code": "report_size_limit", "path": ""}]
+    # Dropping declarations fails closed and preserves file evidence before any
+    # candidate metadata is removed to meet the monitoring transport limit.
+    report["approved_files"] = []
     # Preserve positive private material ahead of public-only metadata if the
     # output transport itself is exhausted. Completeness is already false.
     records = sorted(report["files"], key=retention_priority, reverse=True)

@@ -2,10 +2,14 @@
 
 Collection scope belongs to the protected host configuration. These rules
 decide severity centrally; an installed certificate never approves an exported
-private-key container. Exceptions cannot bypass exposed permissions or expiry.
+private-key container. Targeted acceptances name exact finding codes; legacy
+assignment approvals keep their narrower behavior. Scan-wide failures remain active.
 """
 from cmk.rulesets.v1 import Help, Title
-from cmk.rulesets.v1.form_specs import BooleanChoice, DefaultValue, DictElement, Dictionary, Integer, List, String
+from cmk.rulesets.v1.form_specs import (
+    BooleanChoice, DefaultValue, DictElement, Dictionary, Integer, List,
+    MultipleChoice, MultipleChoiceElement, String,
+)
 from cmk.rulesets.v1.form_specs.validators import LengthInRange, NumberInRange
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
 
@@ -30,7 +34,7 @@ def _approval() -> Dictionary:
     """Require a content-bound, accountable exception with finite validity."""
     return Dictionary(elements={
         "path": DictElement(required=True, parameter_form=_text(
-            "Exact absolute path", "Literal collector path, including case. No wildcard or directory approval.", 4096)),
+            "Exact absolute path", "Exact collector path, no wildcard or directory approval. Targeted Windows approvals ignore ASCII letter case; preserve non-ASCII spelling exactly. Legacy approvals preserve exact spelling.", 4096)),
         "sha256": DictElement(required=True, parameter_form=_text(
             "SHA-256 of the entire file", "64 hexadecimal characters. Content replacement invalidates this approval.", 64)),
         "expires": DictElement(required=True, parameter_form=_text(
@@ -39,14 +43,44 @@ def _approval() -> Dictionary:
             "Responsible owner", "Team or role responsible for reviewing and renewing this exception.")),
         "reason": DictElement(required=True, parameter_form=_text(
             "Business purpose", "Explain why this exact file must remain on this particular host.")),
+        "finding_codes": DictElement(parameter_form=MultipleChoice(
+            title=Title("Accept only selected finding codes"),
+            help_text=Help(
+                "Select at least one exact code to accept individual findings. With this option selected, "
+                "legacy CA/duplicate switches have no effect and no assignment finding is accepted implicitly. "
+                "Accepted findings remain visible with owner, reason and expiry. Whole-file hash changes, "
+                "other paths, other codes and scan-wide failures are not accepted. "
+                "Leave unchecked only to preserve the limited legacy assignment approval behavior."
+            ),
+            elements=tuple(MultipleChoiceElement(name=code, title=Title(label)) for code, label in (
+                ("key_exposure", "Sensitive file accessible to an unapproved identity"),
+                ("file_replaceable", "File or parent permits unapproved modification"),
+                ("permissions_unknown", "File permission assessment unresolved"),
+                ("inspection_failed", "Inspection of this fully hashed file unresolved"),
+                ("unassigned_private_key", "Private key without declared use"),
+                ("private_key_protection_unknown", "Unassigned private key with unknown protection"),
+                ("unassigned_encrypted_key", "Encrypted private key without declared use"),
+                ("unapproved_key_container", "Key container accessible without a supplied password"),
+                ("container_unknown", "Container contents/protection unresolved"),
+                ("unparsed_candidate", "Certificate-like file not reliably identified"),
+                ("unassigned_public_certificate", "Public certificate without declared use/store match"),
+                ("ca_private_key", "Matching CA private key"),
+                ("weak_certificate_crypto", "Legacy certificate key/signature parameters"),
+                ("certificate_not_yet_valid", "Declared certificate not yet valid"),
+                ("certificate_expired", "Declared certificate expired"),
+                ("certificate_expiry", "Declared certificate near expiry"),
+                ("duplicate_key_material", "Duplicate key/file material at this path"),
+            )),
+            custom_validate=(LengthInRange(min_value=1, max_value=17),),
+        )),
         "allow_ca_key": DictElement(parameter_form=BooleanChoice(
-            title=Title("Permit a matching CA private key"),
+            title=Title("Legacy approval: permit a matching CA private key"),
             prefill=DefaultValue(False),
-            help_text=Help("Only for an approved CA role. File exposure and replacement remain critical."))),
+            help_text=Help("Applies only when finding codes are unchecked. File exposure and replacement remain critical."))),
         "allow_duplicate": DictElement(parameter_form=BooleanChoice(
-            title=Title("Permit this duplicate copy"),
+            title=Title("Legacy approval: permit this duplicate copy"),
             prefill=DefaultValue(False),
-            help_text=Help("An exception applies only to this path and file digest; other copies remain visible."))),
+            help_text=Help("Applies only when finding codes are unchecked. Other copies remain visible."))),
     })
 
 
@@ -68,9 +102,12 @@ def _form() -> Dictionary:
             # Checkmk 2.4's legacy adapter treats any explicit minimum,
             # including zero, as allow_empty=False. Keep the safe empty default.
             custom_validate=(LengthInRange(max_value=1000),),
-            help_text=Help("Use host conditions narrowly. An approval suppresses only assignment/container findings "
-                           "and the explicitly selected CA/duplicate finding. It never suppresses unsafe permissions, "
-                           "inspection failures, scan gaps, weak certificate parameters or declared certificate expiry."))),
+            help_text=Help("Use host conditions narrowly. Targeted approvals accept only the selected finding codes "
+                           "for this exact path and whole-file hash. A fully hashed false positive may accept its own "
+                           "inspection or permission assessment; missing files, traversal gaps, scan limits and stale "
+                           "reports remain active. Without selected codes, legacy assignment/container and optional "
+                           "CA/duplicate semantics are retained. The Bakery offers the same targeted model for "
+                           "protected host configuration; the check always makes the final decision."))),
     })
 
 

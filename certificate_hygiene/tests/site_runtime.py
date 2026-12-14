@@ -7,6 +7,7 @@ deleted with its temporary directory. No production service or network is used.
 """
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import os
@@ -27,6 +28,8 @@ sys.path.insert(0, str(SITE / "local/lib/python3"))
 
 from cmk.agent_based.v2 import Result, Service, State
 from cmk.rulesets.v1.form_specs import Dictionary
+
+from bakery_site_runtime import BakerySiteRuntimeTests
 
 check = importlib.import_module("cmk_addons.plugins.certificate_hygiene.agent_based.certificate_hygiene")
 rules = importlib.import_module("cmk_addons.plugins.certificate_hygiene.rulesets.certificate_hygiene")
@@ -67,6 +70,75 @@ class SiteRuntimeTests(unittest.TestCase):
         self.assertEqual(len(services), 1)
         self.assertIsInstance(services[0], Service)
 
+    @unittest.skipUnless(os.environ.get("CERTIFICATE_HYGIENE_DISCOVERY_CI") == "1",
+                         "Temporary Checkmk host creation is restricted to isolated CI sites")
+    def test_actual_service_discovery_for_empty_and_failed_sections(self):
+        """Use the real discovery engine and cached data without network access."""
+        with tempfile.TemporaryDirectory(prefix="certificate-discovery-") as directory:
+            hostname = Path(directory).name
+            configuration = SITE / "etc/check_mk/conf.d" / (hostname + ".mk")
+            cached = SITE / "tmp/check_mk/cache" / hostname
+            autochecks = SITE / "var/check_mk/autochecks" / (hostname + ".mk")
+            for path in (configuration, cached, autochecks):
+                self.assertFalse(path.exists(), "Fixture must not replace an existing host")
+            configuration.parent.mkdir(parents=True, exist_ok=True)
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with configuration.open("x", encoding="utf-8") as handle:
+                    handle.write("all_hosts += [" + repr(hostname) + "]\n")
+                    handle.write("ipaddresses.update({" + repr(hostname) + ": '127.0.0.1'})\n")
+                    # Bare legacy all_hosts entries do not imply the TCP aux tag.
+                    # Both supported versions require tcp=tcp to build an agent source.
+                    tags = {
+                        "agent": "cmk-agent", "tcp": "tcp", "checkmk-agent": "checkmk-agent",
+                        "snmp_ds": "no-snmp", "piggyback": "no-piggyback",
+                        "address_family": "ip-v4-only", "site": SITE.name,
+                    }
+                    handle.write("host_tags.update(" + repr({hostname: tags}) + ")\n")
+                empty = {
+                    "schema_version": 1, "collector_version": "1.1.0", "platform": "linux",
+                    "observed_at": time.time(), "files": [],
+                    "scan": {"complete": True, "roots": ["/example"], "excluded_paths": [],
+                             "scanned_files": 0, "candidate_files": 0, "error_count": 0,
+                             "skipped_files": 0, "duration_seconds": 0, "errors": [],
+                             "limit_reached": False, "content_scan_bytes": 65536,
+                             "max_file_size": 2097152, "total_read_bytes": 0},
+                }
+                for body in (json.dumps(empty), "{invalid-json"):
+                    with self.subTest(payload="valid empty" if body.startswith('{"') else "failed"):
+                        autochecks.unlink(missing_ok=True)
+                        cached.write_text("<<<check_mk>>>\nAgentOS: linux\n"
+                                          "<<<certificate_hygiene:sep(0)>>>\n" + body + "\n",
+                                          encoding="utf-8")
+                        # Exercise the documented operator discovery mode. Debug mode
+                        # additionally validates unrelated legacy SNMP trees from all
+                        # repository packages before the selected checks can run.
+                        try:
+                            completed = subprocess.run(
+                                [str(SITE / "bin/cmk"), "-v", "--cache", "--no-tcp", "-I",
+                                 "--plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
+                                capture_output=True, text=True, timeout=90, check=False,
+                            )
+                        except subprocess.TimeoutExpired as exc:
+                            self.fail("Discovery timed out; stdout=%r stderr=%r" % (exc.stdout, exc.stderr))
+                        diagnostic = "Discovery stdout:\n" + completed.stdout + "\nDiscovery stderr:\n" + completed.stderr
+                        self.assertEqual(completed.returncode, 0, diagnostic)
+                        try:
+                            discovered = ast.literal_eval(autochecks.read_text(encoding="utf-8"))
+                        except (OSError, SyntaxError, ValueError) as exc:
+                            self.fail("Cannot read discovery result (%s).\n%s" % (type(exc).__name__, diagnostic))
+                        self.assertIsInstance(discovered, list, diagnostic)
+                        self.assertTrue(all(isinstance(item, dict) for item in discovered), diagnostic)
+                        self.assertEqual(
+                            {item.get("check_plugin_name") for item in discovered},
+                            {"certificate_hygiene_scan", "certificate_hygiene_findings"}, diagnostic,
+                        )
+                        self.assertEqual(len(discovered), 2, diagnostic)
+                        self.assertTrue(all("item" in item and item["item"] is None for item in discovered), diagnostic)
+            finally:
+                for path in (configuration, cached, autochecks):
+                    path.unlink(missing_ok=True)
+
     def test_generated_real_files_and_stale_critical(self):
         with tempfile.TemporaryDirectory(prefix="certificate-hygiene-site-") as directory:
             base = Path(directory)
@@ -103,6 +175,29 @@ class SiteRuntimeTests(unittest.TestCase):
             self.assertFalse(by_name["export.pfx"]["encrypted"])
             self.assertFalse(by_name["orphan.key"]["is_ca_key"])
             self.assertEqual(state_of(check.check_certificate_hygiene_scan, section), State.OK)
+            self.assertEqual(state_of(check.check_certificate_hygiene_findings, section), State.CRIT)
+            # Transport protected-config acceptances through the actual executable,
+            # parser and native Checkmk Result API; never delete private records.
+            config = json.loads(configuration.read_text(encoding="utf-8"))
+            config["approved_files"] = [{
+                "path": item["path"], "sha256": item["sha256"],
+                "owner": "CI service team", "reason": "Temporary generated validation material",
+                "expires": time.strftime("%Y-%m-%d", time.gmtime(time.time() + 2 * 86400)),
+                "finding_codes": [
+                    "unassigned_private_key" if item["kind"] == "private_key" else "unapproved_key_container",
+                    "duplicate_key_material",
+                ],
+            } for item in section["files"] if item["private_key"] is True]
+            self.assertEqual(len(config["approved_files"]), 2)
+            configuration.write_text(json.dumps(config), encoding="utf-8")
+            accepted = collect(configuration)
+            self.assertEqual(len(accepted["files"]), len(section["files"]))
+            self.assertEqual(len(accepted["approved_files"]), 2)
+            self.assertEqual(state_of(check.check_certificate_hygiene_findings, accepted), State.OK)
+            # A harmless content change still invalidates the exact-file approval.
+            with key.open("ab") as handle:
+                handle.write(b"\n")
+            section = collect(configuration)
             self.assertEqual(state_of(check.check_certificate_hygiene_findings, section), State.CRIT)
             section["observed_at"] = time.time() - 2 * 86400
             self.assertEqual(state_of(check.check_certificate_hygiene_scan, section), State.CRIT)

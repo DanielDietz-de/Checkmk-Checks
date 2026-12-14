@@ -56,7 +56,7 @@ def rules(monkeypatch):
     api.Help = str
     api.Title = str
     forms = sys.modules["cmk.rulesets.v1.form_specs"]
-    for name in ("BooleanChoice", "DictElement", "Dictionary", "Integer", "List", "String"):
+    for name in ("BooleanChoice", "DictElement", "Dictionary", "Integer", "List", "MultipleChoice", "MultipleChoiceElement", "String"):
         setattr(forms, name, Form)
     forms.DefaultValue = DefaultValue
     validators = sys.modules["cmk.rulesets.v1.form_specs.validators"]
@@ -105,7 +105,7 @@ def test_approval_list_is_bounded_and_exposes_only_exact_file_exceptions(rules):
     bounds = form.custom_validate[0]
     assert (bounds.min_value, bounds.max_value) == (None, 1000)
     assert set(form.element_template.elements) == {
-        "path", "sha256", "expires", "owner", "reason", "allow_ca_key", "allow_duplicate",
+        "path", "sha256", "expires", "owner", "reason", "finding_codes", "allow_ca_key", "allow_duplicate",
     }
 
 
@@ -152,3 +152,17 @@ def test_checkmk_24_legacy_conversion_allows_empty_approval_default(rules):
         for validate in validators
     )
     assert requires_nonempty is False
+
+
+def test_targeted_finding_choices_are_optional_but_nonempty_when_selected(rules):
+    """Existing approvals keep legacy semantics; targeted ones must select a code."""
+    element = rules._approval().elements["finding_codes"]
+    form = element.parameter_form
+    assert not getattr(element, "required", False)
+    assert len(form.elements) == 17
+    assert len({item.name for item in form.elements}) == 17
+    assert "approval_expired" not in {item.name for item in form.elements}
+    for validate in form.custom_validate:
+        validate(["unassigned_private_key"])
+        with pytest.raises(ValueError):
+            validate([])
