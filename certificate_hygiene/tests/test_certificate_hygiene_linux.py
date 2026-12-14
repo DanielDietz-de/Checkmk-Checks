@@ -868,11 +868,38 @@ def test_untrusted_index_program_is_never_executed(agent, tmp_path, monkeypatch)
     assert agent.locate_hints(1) == ("none", "unavailable", [])
 
 
-def test_index_query_has_fixed_arguments_nul_paths_and_no_inherited_database(agent, tmp_path, monkeypatch):
+
+@pytest.fixture
+def trusted_index_probe(agent, tmp_path, monkeypatch):
+    """Isolate query transport tests from runner-owned executable directories.
+
+    This controlled trust boundary is only for process/output tests. The separate
+    untrusted-program regression continues to exercise the real safety checks.
+    """
+    probe = write(tmp_path, "synthetic-locate", b"fixture placeholder", mode=0o700)
+    identity = probe.stat()
+    original_fstat = agent.os.fstat
+
+    def isolated_directory(path, protected=False):
+        assert path == str(tmp_path) and protected is True
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+    def controlled_owner(descriptor):
+        result = original_fstat(descriptor)
+        if (result.st_dev, result.st_ino) == (identity.st_dev, identity.st_ino):
+            return SimpleNamespace(st_mode=result.st_mode, st_uid=0)
+        return result
+
+    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: str(probe))
+    monkeypatch.setattr(agent, "open_directory", isolated_directory)
+    monkeypatch.setattr(agent.os, "fstat", controlled_owner)
+    return probe
+
+
+def test_index_query_has_fixed_arguments_nul_paths_and_no_inherited_database(agent, tmp_path, monkeypatch, trusted_index_probe):
     expected = str(tmp_path / "one.key")
     original_popen = subprocess.Popen
     seen = []
-    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: "/usr/bin/true")
     monkeypatch.setenv("LOCATE_PATH", "/untrusted/database")
 
     def fixed_fixture(arguments, **kwargs):
@@ -888,10 +915,9 @@ def test_index_query_has_fixed_arguments_nul_paths_and_no_inherited_database(age
     assert options.get("shell", False) is False
 
 
-def test_index_query_timeout_kills_and_reaps_only_its_child(agent, monkeypatch):
+def test_index_query_timeout_kills_and_reaps_only_its_child(agent, monkeypatch, trusted_index_probe):
     original_popen = subprocess.Popen
     children = []
-    monkeypatch.setattr(agent.os.path, "realpath", lambda _path: "/usr/bin/true")
 
     def blocked_fixture(_arguments, **kwargs):
         child = original_popen([sys.executable, "-c", "import time; time.sleep(2)"], **kwargs)

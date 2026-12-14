@@ -374,7 +374,10 @@ service discovery** for the same host group. Enable automatic service configurat
 updates that **add new services**, restricting the service selection to
 `^Certificate file (scan|security)$` where the edition offers a service filter.
 Keep vanished-service monitoring and do not automatically remove these security
-services. The MKP and Bakery do not silently alter global discovery policy.
+services. For automatic inclusion in active monitoring, use the site's established
+activation process or configure **Automatically activate changes** within its approved
+activation window: Checkmk can activate all pending changes, not just this plug-in's.
+The MKP and Bakery do not silently alter global discovery or activation policy.
 The clean-site runtime tests exercise actual `cmk -I` discovery against cached
 valid-empty and invalid reports, in addition to the API unit tests.
 

@@ -1,8 +1,7 @@
 {'author': 'Daniel Dietz',
- 'description': 'Read-only certificate and private-key file hygiene for Linux and Windows, with automatic '
-                'service discovery, Agent Bakery deployment, bounded host profiles, independent '
-                'filename-index hints, explicit key-protection classifications and expiring exact-file '
-                'approvals.',
+ 'description': 'Read-only certificate and private-key file hygiene for Linux and Windows, with automatic service '
+                'discovery, Agent Bakery deployment, bounded host profiles, independent filename-index hints, explicit '
+                'key-protection classifications and expiring exact-file approvals.',
  'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/certificate_hygiene',
  'files': {'agents': ['config/certificate_hygiene.linux.json',
                       'config/certificate_hygiene.windows.json',

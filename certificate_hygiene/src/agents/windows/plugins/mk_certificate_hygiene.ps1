@@ -723,7 +723,7 @@ function Get-HygienePemKeyEncryption {
     param([string]$Label, [string]$Body)
     if ($Label -notin @('PRIVATE KEY','RSA PRIVATE KEY','EC PRIVATE KEY','DSA PRIVATE KEY',
         'ENCRYPTED PRIVATE KEY','OPENSSH PRIVATE KEY')) { throw 'unsupported_private_key_label' }
-    $legacyEncrypted=$Body -match '(?im)^[ \t]*Proc-Type:[ \t]*4,[ \t]*ENCRYPTED[ \t]*$'
+    $legacyEncrypted=$Body -match '(?im)^[ \t]*Proc-Type:[ \t]*4,[ \t]*ENCRYPTED[ \t]*\r?$'
     $legacyHeader=$Body -match '(?im)^[ \t]*(Proc-Type|DEK-Info):'
     $payload=($Body -replace '(?im)^[ \t]*(Proc-Type|DEK-Info):[^\r\n]*','') -replace '\s',''
     $decoded=[Convert]::FromBase64String($payload)
@@ -735,7 +735,7 @@ function Get-HygienePemKeyEncryption {
             return $true
         }
         if ($legacyHeader) {
-            $dek=[regex]::Matches($Body,'(?im)^[ \t]*DEK-Info:[ \t]*(?<cipher>AES-(?:128|192|256)-CBC|DES-EDE3-CBC|DES-CBC),(?<iv>[A-Fa-f0-9]+)[ \t]*$')
+            $dek=[regex]::Matches($Body,'(?im)^[ \t]*DEK-Info:[ \t]*(?<cipher>AES-(?:128|192|256)-CBC|DES-EDE3-CBC|DES-CBC),(?<iv>[A-Fa-f0-9]+)[ \t]*\r?$')
             if (-not $legacyEncrypted -or $dek.Count -ne 1 -or (Get-HygieneDerKeyKind $decoded) -ne '') {
                 throw 'invalid_legacy_private_envelope'
             }

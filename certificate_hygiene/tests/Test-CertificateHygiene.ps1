@@ -203,6 +203,13 @@ try {
     Assert-HygieneTest ($truncatedSshRecord.private_key -eq $true -and $null -eq $truncatedSshRecord.encrypted -and $null -ne $truncatedSshRecord.error) 'cipher name without full SSH envelope cannot prove protection'
     $legacyBody='Proc-Type: 4,ENCRYPTED'+[Environment]::NewLine+'DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF'+[Environment]::NewLine+[Convert]::ToBase64String([byte[]]::new(16))
     Assert-HygieneTest (Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') $legacyBody) 'legacy PEM encryption envelope has validated cipher IV and block length'
+    foreach ($lineEnding in @([string][char]10,([string][char]13+[char]10))) {
+        $crossPlatformLegacy='Proc-Type: 4,ENCRYPTED'+$lineEnding+'DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF'+$lineEnding+[Convert]::ToBase64String([byte[]]::new(16))
+        Assert-HygieneTest (Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') $crossPlatformLegacy) 'legacy PEM structure accepts both LF and CRLF without trusting labels alone'
+        $invalidCrossPlatform=$false
+        try { [void](Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') ($crossPlatformLegacy.Replace('00112233445566778899AABBCCDDEEFF','00'))) } catch { $invalidCrossPlatform=$true }
+        Assert-HygieneTest $invalidCrossPlatform 'legacy PEM structure rejects invalid IV with either line ending'
+    }
     $badLegacy=$false
     try { [void](Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') ($legacyBody.Replace('00112233445566778899AABBCCDDEEFF','00'))) } catch { $badLegacy=$true }
     Assert-HygieneTest $badLegacy 'invalid legacy cipher IV yields unknown protection'
