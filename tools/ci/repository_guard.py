@@ -148,18 +148,18 @@ def _is_guard_fixture(relative: Path) -> bool:
 
 
 def _source_language(path: Path) -> str | None:
-    """Classify normal source files and extensionless shebang executables."""
+    """Classify scripts by suffix or shebang, including platform variants."""
 
     suffix = path.suffix.lower()
     if suffix == ".py":
         return "python"
     if suffix in {".sh", ".bash"}:
         return "shell"
-    if suffix in {".php", ".rb"}:
+    if suffix in {".php", ".rb", ".ps1", ".psm1"}:
         return "text"
-    if suffix:
-        return None
 
+    # Agent suffixes such as .linux and .aix describe a target platform;
+    # the shebang still determines which source rules must apply.
     try:
         with path.open("rb") as handle:
             first_line = handle.readline(512).decode(

@@ -30,6 +30,7 @@ SOURCE_SUFFIXES = {
     ".rb",
     ".pl",
     ".ps1",
+    ".psm1",
     ".cmd",
     ".bat",
 }

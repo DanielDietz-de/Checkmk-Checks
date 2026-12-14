@@ -78,6 +78,27 @@ It rejects cross-package collisions in:
 
 Python registrations are inspected with the AST rather than regular expressions, so comments, examples, and docstrings do not create false registrations. Dynamic names and registrations constructed indirectly cannot be proven by static inspection; shared changes, package-manifest changes, pushes, schedules, and manual runs therefore continue to receive full clean-site validation.
 
+## Source recognition and documentation checks
+
+Source recognition uses the known extension and, for platform-specific or
+extensionless scripts, a bounded read of the shebang. An extension such as
+`.linux` or `.aix` must not bypass the changed-code policy. Header probes read at
+most 512 bytes and close the file; they do not load complete MKP archives to
+classify them.
+
+| Existing gate | Source coverage |
+| --- | --- |
+| `repository_guard.py` | Changed Python, shell, PHP, Ruby, PowerShell `.ps1`/`.psm1`, and shebang scripts. Recognized package source also triggers the existing requirement for package tests. Python AST rules apply to Python shebangs with platform suffixes. |
+| `check_python_syntax.py` | `.py` suffixes regardless of case, Python shebangs regardless of filename suffix, and extensionless legacy files under `checks`. Cache and virtual-environment directories remain excluded. |
+| `manage_module_docstrings.py` | `.py` suffixes regardless of case and Python shebangs regardless of suffix. Existing exclusions for tests, fixtures, caches, virtual environments, and build output remain. |
+| `full_repository_audit.py` | Known source formats including `.ps1` and `.psm1`, plus recognized shebang scripts. Its separate credential scan continues to inspect tracked repository files, including non-source files. |
+
+These checks do not infer the quality of function documentation from its word
+count. Follow the [documentation standard](DOCUMENTATION_STANDARD.md) for contract
+review and native PowerShell help. The existing S2D Windows workflow retains its
+native Windows PowerShell 5.1 parser and PSScriptAnalyzer checks; source recognition
+in the Python guards does not replace a language-native syntax check.
+
 ## Read-only validation workflow
 
 `.github/workflows/repository-mkp-ci.yml` has repository read permission only. It never commits or pushes source or generated output.
@@ -241,11 +262,24 @@ Ongoing repository audits run against current source in `repository-guard.yml`.
 provide the maintained validation and publication path. New audit improvements use
 normal source pull requests and these existing checks.
 
-The separate function-documentation proposal in
-[PR #38](https://github.com/DanielDietz-de/Checkmk-Checks/pull/38) retains its source,
-policy, and test changes for an independent usefulness and maintainability review.
-Retiring the transport does not mark that proposal as integrated. Historical checks
-on its old branch do not qualify a future integration with current `master`.
+The remaining function-documentation proposal in
+[PR #38](https://github.com/DanielDietz-de/Checkmk-Checks/pull/38) was reviewed at
+`98c33c69ac24b3a5ddafe6fb05bc17a80e7b0232` against current source after the cleanup.
+Its useful source-recognition requirements are implemented in the existing gates
+above. The custom multi-language lexer, minimum-word-count policy, automatic
+comment normalizer, and bulk source-comment rewrite are deliberately not adopted.
+They add maintenance cost, replace useful short descriptions, and reject existing
+native PowerShell help without establishing contract accuracy.
+
+The review classified all 590 historical paths. The 562 modified Python files have
+identical executable ASTs to the proposal's merge base after excluding docstrings
+and shifted type-ignore positions; the other 12 modified source files only change
+comments or formatting. No production logic needs to be recovered from that
+rewrite. The few manually worded summaries duplicate current README or inline
+contracts, and several misstate where validation or output escaping occurs.
+The current release-regression tests and source formatting are retained. The
+historical branch remains the reference for the reviewed, intentionally superseded
+proposal; its old checks do not qualify the replacement implementation.
 
 ## Troubleshooting
 

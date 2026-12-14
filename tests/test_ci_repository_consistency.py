@@ -196,6 +196,79 @@ class RepositoryConsistencyTests(unittest.TestCase):
             )
             self.assertEqual(syntax.validate(root), [])
 
+    def test_syntax_gate_covers_python_shebangs_and_uppercase_suffixes(self):
+        sources = {
+            "agent_example": "#!/usr/bin/env python3\n",
+            "agent_example.linux": "#!/usr/bin/python3\n",
+            "agent_example.custom": "#!/usr/bin/env python3\n",
+            "agent_example.PY": "",
+        }
+        for name, header in sources.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / name
+                source.write_text(header + "def broken(:\n", encoding="utf-8")
+                errors = syntax.validate(root)
+                self.assertTrue(any(name in error for error in errors))
+                source.write_text(
+                    header + "def valid():\n    return True\n", encoding="utf-8"
+                )
+                self.assertEqual(syntax.validate(root), [])
+
+    def test_module_docstrings_cover_python_shebangs_and_uppercase_suffixes(self):
+        sources = {
+            "agent_example": "#!/usr/bin/env python3\n",
+            "agent_example.linux": "#!/usr/bin/python3\n",
+            "agent_example.custom": "#!/usr/bin/env python3\n",
+            "agent_example.PY": "",
+        }
+        for name, header in sources.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / name
+                body = "def collect():\n    return True\n"
+                source.write_text(header + body, encoding="utf-8")
+                missing = docstrings.run(root, write=False)
+                self.assertEqual(len(missing), 1)
+                self.assertIn(name, missing[0])
+                documented = (
+                    header
+                    + '\"\"\"Report a fixed local status without running external commands.\"\"\"\n'
+                    + body
+                )
+                source.write_text(documented, encoding="utf-8")
+                self.assertEqual(docstrings.run(root, write=False), [])
+                self.assertEqual(source.read_text(encoding="utf-8"), documented)
+
+    def test_python_gates_ignore_non_source_and_excluded_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "notes.txt").write_text(
+                "Python example, not executable source.\n"
+                "#!/usr/bin/env python3\n"
+                "def broken(:\n",
+                encoding="utf-8",
+            )
+            (root / "image.bin").write_bytes(b"\x00\xffpython\n")
+            (root / "plain").write_bytes(b"\x00\xffpython\n")
+            (root / "collector.linux").write_text(
+                "#!/bin/sh\nprintf '%s\\n' python\n", encoding="utf-8"
+            )
+            (root / "common.psm1").write_text(
+                "#requires -Version 5.1\nfunction Get-State { return 1 }\n",
+                encoding="utf-8",
+            )
+            for name in (".git", ".venv", "venv", "__pycache__", ".pytest_cache"):
+                excluded = root / name
+                excluded.mkdir()
+                (excluded / "agent.linux").write_text(
+                    "#!/usr/bin/env python3\ndef broken(:\n", encoding="utf-8"
+                )
+                (excluded / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+
+            self.assertEqual(syntax.validate(root), [])
+            self.assertEqual(docstrings.run(root, write=False), [])
+
     def test_audit_includes_platform_suffix_and_shebang_scripts(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -205,6 +278,7 @@ class RepositoryConsistencyTests(unittest.TestCase):
             aix = scripts / "discover_os_labels.aix"
             solaris = scripts / "discover_os_labels.solaris"
             windows = scripts / "check_ping.cmd"
+            powershell_module = scripts / "s2d_common.psm1"
             linux.write_text("#!/bin/sh\necho linux\n", encoding="utf-8")
             aix.write_text("#!/usr/bin/ksh\necho aix\n", encoding="utf-8")
             solaris.write_text(
@@ -216,8 +290,18 @@ class RepositoryConsistencyTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            powershell_module.write_text(
+                "#requires -Version 5.1\n"
+                "function Get-State {\n"
+                "    <#\n    .SYNOPSIS\n        Return the local status.\n    #>\n"
+                "    return 1\n}\n",
+                encoding="utf-8",
+            )
+
             discovered = set(full_audit.source_files(root, []))
-            self.assertEqual(discovered, {linux, aix, solaris, windows})
+            self.assertEqual(
+                discovered, {linux, aix, solaris, windows, powershell_module}
+            )
 
     def test_audit_applies_python_rules_to_unknown_suffix_shebangs(self):
         with tempfile.TemporaryDirectory() as temporary:
