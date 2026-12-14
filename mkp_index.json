@@ -154,10 +154,10 @@
   {
     "title": "Certificate File Hygiene",
     "name": "certificate_hygiene",
-    "description": "Bounded read-only certificate and private-key file hygiene for Linux and Windows, with separate scan coverage and security services, protected scope configuration and exact expiring approvals.",
-    "version": "1.0.0",
+    "description": "Read-only certificate and private-key file hygiene for Linux and Windows, with automatic service discovery, Agent Bakery deployment, bounded host profiles, independent filename-index hints, explicit key-protection classifications and expiring finding-specific Bakery approvals.",
+    "version": "1.1.0",
     "version_required": "2.4.0p34",
-    "mkp": "certificate_hygiene/certificate_hygiene-1.0.0.mkp"
+    "mkp": "certificate_hygiene/certificate_hygiene-1.1.0.mkp"
   },
   {
     "title": "Cherwell notification script",
