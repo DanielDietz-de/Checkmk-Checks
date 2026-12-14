@@ -196,6 +196,57 @@ The publication workflow only performs work for successful push-triggered valida
 
 After the generated release PR is merged, `master` is fully validated again. Publication then finds no generated diff and exits without creating another release PR.
 
+## Required checks on master
+
+The `master` branch uses classic branch protection. Changes require a pull request,
+resolved review conversations, and successful required checks from the GitHub Actions
+application (app ID `15368`). The pull request branch must be current with `master`
+before merge.
+The protection also applies to administrators; force pushes and branch deletion are
+blocked. No mandatory approving-review count or code-owner review is added.
+
+The required check names are:
+
+- `guard`;
+- `Select validation scope`;
+- `Run all package tests`;
+- `Build all active MKPs`;
+- `Validate all MKPs on Checkmk 2.4.0p34`;
+- `Validate all MKPs on Checkmk 2.5.0p9`; and
+- `Verify release publication transaction`.
+
+The scope-selection check is required independently so a selector failure cannot be
+satisfied by skipped downstream jobs. Documentation-only validation retains explicit
+successful package/build/runtime no-op jobs. The publication dry-run check is skipped
+when it does not apply; GitHub accepts that completed skipped check. Platform-specific
+Windows checks continue to run for their configured paths and are not universal
+requirements for unrelated changes.
+
+Release pull requests from `automation/repository-mkp-release` must satisfy the same
+required checks before merge. The publisher needs no default-branch bypass.
+When supported Checkmk versions or job names change, update these configured required
+check names in the same maintenance operation. Do not retain obsolete check names that
+can no longer be reported.
+
+## Retired final-audit bootstrap
+
+The August 2026 final-audit reconstruction was a temporary migration of one reviewed
+historical source snapshot. Its fixed staging/master commits, archived patch fragments,
+and complete-tree manifest do not describe the current repository. Both legacy
+`final-audit-orchestrator.yml` and `final-audit-runner.yml` workflows, their two
+`final_audit_*` Python helpers, and the old trigger file are retired.
+
+Ongoing repository audits run against current source in `repository-guard.yml`.
+`repository-mkp-ci.yml`, its weekly dispatcher, and the generated-output-only publisher
+provide the maintained validation and publication path. New audit improvements use
+normal source pull requests and these existing checks.
+
+The separate function-documentation proposal in
+[PR #38](https://github.com/DanielDietz-de/Checkmk-Checks/pull/38) retains its source,
+policy, and test changes for an independent usefulness and maintainability review.
+Retiring the transport does not mark that proposal as integrated. Historical checks
+on its old branch do not qualify a future integration with current `master`.
+
 ## Troubleshooting
 
 ### Selector unexpectedly chooses `full`

@@ -93,6 +93,12 @@ The weekly dispatcher starts the authoritative `Repository MKP validation` workf
 
 Scheduled or manually dispatched validation never publishes generated release state. Publication accepts only a successful push-triggered MKP run on `master` and separately requires a successful push-triggered repository guard for the exact same source SHA.
 
+The temporary August 2026 final-audit reconstruction workflows and their transport
+helpers are retired. Current-source auditing remains in the normal repository guard;
+publication uses the maintained MKP workflow. The separate function-documentation
+proposal in PR #38 remains subject to its own review. See the
+[retirement details](docs/CI_ARCHITECTURE.md#retired-final-audit-bootstrap).
+
 ## Generated MKP publication
 
 The repository MKP validation workflow is read-only. It builds deterministic archives, verifies their component inventory and checksums, installs supported packages in clean Checkmk sites, validates packaged manuals, reloads the Checkmk core, and never commits or pushes generated output.
