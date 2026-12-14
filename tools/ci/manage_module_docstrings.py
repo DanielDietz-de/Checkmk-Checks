@@ -42,12 +42,15 @@ EXCLUDED_PARTS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", "dist
 
 
 def _is_python_source(path: Path) -> bool:
-    if path.suffix == ".py":
+    """Recognize Python shebangs even when an agent uses a platform suffix."""
+    if path.suffix.lower() == ".py":
         return True
-    if path.suffix:
+    try:
+        with path.open("rb") as handle:
+            first = handle.readline(512).decode("utf-8", errors="replace").lower()
+    except OSError:
         return False
-    first = path.read_bytes()[:160].decode("utf-8", errors="ignore").lower()
-    return first.startswith("#!") and "python" in first.splitlines()[0]
+    return first.startswith("#!") and "python" in first
 
 
 def _component_name(root: Path, path: Path) -> str:
