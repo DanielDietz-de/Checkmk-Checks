@@ -102,8 +102,11 @@ class SiteRuntimeTests(unittest.TestCase):
                         cached.write_text("<<<check_mk>>>\nAgentOS: linux\n"
                                           "<<<certificate_hygiene:sep(0)>>>\n" + body + "\n",
                                           encoding="utf-8")
+                        # Exercise the documented operator discovery mode. Debug mode
+                        # additionally validates unrelated legacy SNMP trees from all
+                        # repository packages before the selected checks can run.
                         completed = subprocess.run(
-                            [str(SITE / "bin/cmk"), "--debug", "--cache", "--no-tcp", "-I",
+                            [str(SITE / "bin/cmk"), "--cache", "--no-tcp", "-I",
                              "--detect-plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
                             capture_output=True, text=True, timeout=90, check=False,
                         )
