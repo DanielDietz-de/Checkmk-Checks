@@ -632,8 +632,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `certificate_hygiene` version `1.1.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
 - Canonical manifest: `certificate_hygiene/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `certificate_hygiene-1.0.0.mkp`.
-- Checksum files present: `certificate_hygiene-1.0.0.mkp.sha256`.
+- Repository MKP artifacts present: `certificate_hygiene-1.1.0.mkp`.
+- Checksum files present: `certificate_hygiene-1.1.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
