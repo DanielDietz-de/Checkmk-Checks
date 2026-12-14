@@ -9,8 +9,10 @@ description:
  regular-file content and report scope, exclusions, counters and fixed error
  codes. Install the matching collector on each intended monitored host.
 
- A fresh completed declared scope is OK. Missing, invalid or partial input,
- unknown candidate inspection, inaccessible paths and resource limits are
+ A fresh completed declared scope is OK. Exact content-bound accepted file
+ assessments are identified separately and do not claim successful inspection;
+ raw error counters remain visible. Missing, invalid or partial input,
+ unaccepted candidate inspection, inaccessible paths and resource limits are
  UNKNOWN. A report older than 93600 seconds, or more than 300 seconds in the
  future, is CRIT. An absent section must also be handled by Checkmk's missing
  monitoring data/discovery supervision.
@@ -22,6 +24,9 @@ description:
  independent sources; index success cannot override incomplete traversal.
  Configure deployment, profiles, roots, time/read limits and optional index
  hints through the Certificate file hygiene collector Agent Bakery rule.
+ The same rule offers per-OS targeted file acceptances with path, whole-file
+ SHA-256, finding codes, owner, reason and expiry. No file acceptance can waive
+ a scan-wide limit, timeout, traversal failure or report-age violation.
  The standard profile uses 300 seconds and 1 GiB, the large profile 1800 seconds
  and 8 GiB. Windows watchdogs follow the configured time budget.
  Completion describes configured accessible regular files and bounded content,

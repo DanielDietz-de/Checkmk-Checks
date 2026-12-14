@@ -7,6 +7,7 @@ construction and installed source paths are additionally tested in Checkmk CI.
 
 from __future__ import annotations
 
+import copy
 import importlib.machinery
 import importlib.util
 import json
@@ -233,7 +234,7 @@ def rules(monkeypatch):
     api.Title = str
     forms = sys.modules["cmk.rulesets.v1.form_specs"]
     for name in ("BooleanChoice", "DictElement", "Dictionary", "Integer", "List",
-                 "SingleChoice", "SingleChoiceElement", "String"):
+                 "SingleChoice", "SingleChoiceElement", "MultipleChoice", "MultipleChoiceElement", "String"):
         setattr(forms, name, Form)
     forms.DefaultValue = lambda value: SimpleNamespace(value=value)
     validators = sys.modules["cmk.rulesets.v1.form_specs.validators"]
@@ -249,7 +250,7 @@ def rules(monkeypatch):
     return module
 
 
-def test_rules_expose_host_bakery_configuration_separately_from_approvals(rules):
+def test_rules_expose_host_configuration_and_os_specific_exact_approvals(rules):
     assert rules.rule_spec_certificate_hygiene_bakery.name == "certificate_hygiene"
     form = rules._form()
     assert set(form.elements) == {
@@ -258,6 +259,8 @@ def test_rules_expose_host_bakery_configuration_separately_from_approvals(rules)
     assert form.elements["profile"].parameter_form.prefill.value == "standard"
     assert form.elements["interval"].parameter_form.prefill.value == 86400
     assert "approved_files" not in form.elements
+    for platform in ("linux", "windows"):
+        assert "approved_files" in form.elements[platform].parameter_form.elements
 
 
 def test_form_budget_ranges_and_defaults_match_bakery_validation(rules, bakery):
@@ -288,7 +291,7 @@ def test_platform_form_prefix_and_file_limits_match_actual_normalization(
 def test_optional_empty_lists_have_no_lower_length_bound_for_checkmk_24(rules):
     for platform in ("linux", "windows"):
         form = rules._platform_form(platform)
-        for key in ("excluded_paths", "known_used_files",
+        for key in ("excluded_paths", "known_used_files", "approved_files",
                     "allowed_group_ids" if platform == "linux" else "trusted_sids"):
             bounds = form.elements[key].parameter_form.custom_validate
             assert all(getattr(bound, "min_value", None) is None for bound in bounds)
@@ -312,3 +315,137 @@ def test_framework_marker_does_not_weaken_unknown_or_invalid_config_guards(baker
         list(bakery.get_certificate_hygiene_files({"cmk-match-type": marker}))
     with pytest.raises(ValueError):
         list(bakery.get_certificate_hygiene_files({"cmk-match-type": "dict", "unrecognized": 1}))
+
+
+def _approval(**overrides):
+    """Build a complete explicit finding acceptance with no legacy blanket flags."""
+    return {
+        "path": "/srv/tls/service.pfx", "sha256": "a" * 64,
+        "owner": "Platform team", "reason": "Required for the documented service",
+        "expires": "2099-12-31", "finding_codes": ["unapproved_key_container"],
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize("platform,path", [
+    ("linux", "/srv/tls/service.pfx"),
+    ("windows", r"C:\Data\TLS\Service.pfx"),
+])
+def test_approvals_are_exact_os_specific_and_transported_without_input_mutation(bakery, platform, path):
+    rule = {platform: {"approved_files": [_approval(path=path, sha256="A" * 64)]}}
+    original = copy.deepcopy(rule)
+    config = bakery.normalize_config(rule)
+    expected = _approval(path=path)
+    assert config[platform]["approved_files"] == [expected]
+    other = "windows" if platform == "linux" else "linux"
+    assert config[other]["approved_files"] == []
+    assert rule == original
+    config[platform]["approved_files"][0]["finding_codes"].append("duplicate_key_material")
+    assert rule == original
+    artifacts = list(bakery.get_certificate_hygiene_files(rule))
+    payload = next(item for item in artifacts
+                   if isinstance(item, bakery.test_api.PluginConfig) and item.base_os == platform)
+    assert json.loads("\n".join(payload.lines))["approved_files"] == [expected]
+
+
+def test_approval_schema_matches_every_selectable_file_finding(rules, bakery):
+    assert {code for code, _ in rules._FINDING_CHOICES} == bakery._FINDING_CODES
+    assert len(bakery._FINDING_CODES) == 17
+    for platform in ("linux", "windows"):
+        field = rules._platform_form(platform).elements["approved_files"].parameter_form
+        assert set(field.element_template.elements) == bakery._APPROVAL_FIELDS
+        assert all(item.required for item in field.element_template.elements.values())
+        codes = field.element_template.elements["finding_codes"].parameter_form
+        assert {item.name for item in codes.elements} == bakery._FINDING_CODES
+        assert "approval_expired" not in {item.name for item in codes.elements}
+        bound, = codes.custom_validate
+        assert (bound.min_value, bound.max_value) == (1, 17)
+
+
+@pytest.mark.parametrize("overrides", [
+    {"path": "relative.key"}, {"path": "/"}, {"path": "/srv/tls/"},
+    {"path": "/srv//tls/a.key"}, {"path": "/srv/tls/../a.key"},
+    {"path": "/srv/tls/*.pfx"}, {"path": "/srv/tls/a?.pfx"},
+    {"path": "/srv/tls/[ab].pfx"}, {"path": "/srv/tls/a.key\n"},
+    {"sha256": "a" * 63}, {"sha256": "z" * 64}, {"sha256": None},
+    {"owner": ""}, {"owner": " "}, {"owner": "a" * 513}, {"owner": "admin\x7f"},
+    {"reason": ""}, {"reason": " \t"}, {"reason": "a" * 513}, {"reason": "x\n"},
+    {"expires": "2099-02-29"}, {"expires": "2099-2-01"}, {"expires": "2099-13-01"},
+    {"expires": "0000-01-01"}, {"expires": "9999-12-31"}, {"expires": 20991231},
+    {"finding_codes": []}, {"finding_codes": "unapproved_key_container"},
+    {"finding_codes": [True]}, {"finding_codes": [{}]},
+    {"finding_codes": ["approval_expired"]}, {"finding_codes": ["scan_incomplete"]},
+    {"finding_codes": ["unknown_code"]},
+    {"finding_codes": ["key_exposure", "key_exposure"]},
+    {"allow_ca_key": True}, {"approved": True}, {"severity": 0},
+])
+def test_invalid_targeted_acceptances_stop_baking_before_first_artifact(bakery, overrides):
+    rule = {"linux": {"approved_files": [_approval(**overrides)]}}
+    with pytest.raises(ValueError):
+        next(bakery.get_certificate_hygiene_files(rule))
+
+
+@pytest.mark.parametrize("path", [
+    "C:\\", "C:/Data/service.pfx", r"C:\Data\..\service.pfx",
+    r"C:\Data\*.pfx", r"C:\Data\file.pfx:stream", r"\\server\share\file.pfx",
+    r'C:\Data\a<.pfx', r'C:\Data\a>.pfx', r'C:\Data\a".pfx', r'C:\Data\a|.pfx',
+])
+def test_windows_acceptances_require_an_exact_local_file_path(bakery, path):
+    with pytest.raises(ValueError):
+        list(bakery.get_certificate_hygiene_files({"windows": {"approved_files": [_approval(path=path)]}}))
+
+
+@pytest.mark.parametrize("missing", sorted({"path", "sha256", "owner", "reason", "expires", "finding_codes"}))
+def test_every_targeted_acceptance_field_is_mandatory(bakery, missing):
+    entry = _approval()
+    del entry[missing]
+    with pytest.raises(ValueError):
+        list(bakery.get_certificate_hygiene_files({"linux": {"approved_files": [entry]}}))
+
+
+def test_expired_acceptances_remain_visible_for_central_expiry_evaluation(bakery):
+    entry = _approval(expires="2000-01-01", finding_codes=sorted(bakery._FINDING_CODES))
+    config = bakery.normalize_config({"linux": {"approved_files": [entry]}})
+    assert config["linux"]["approved_files"] == [entry]
+
+
+def test_duplicate_exact_acceptances_are_rejected_after_digest_normalization(bakery):
+    with pytest.raises(ValueError, match="Duplicate"):
+        list(bakery.get_certificate_hygiene_files({"linux": {"approved_files": [
+            _approval(), _approval(sha256="A" * 64, finding_codes=["duplicate_key_material"]),
+        ]}}))
+    config = bakery.normalize_config({"linux": {"approved_files": [
+        _approval(), _approval(sha256="b" * 64),
+    ]}})
+    assert len(config["linux"]["approved_files"]) == 2
+
+
+@pytest.mark.parametrize("value", [None, {}, "yes", [None]])
+def test_malformed_acceptance_lists_cannot_be_baked(bakery, value):
+    with pytest.raises(ValueError):
+        list(bakery.get_certificate_hygiene_files({"linux": {"approved_files": value}}))
+
+
+def test_acceptances_are_bounded_by_count_and_complete_protected_config_size(bakery):
+    with pytest.raises(ValueError, match="approved files"):
+        bakery._approved_files([_approval()] * 1001, "linux")
+    entries = [_approval(path="/srv/tls/" + str(i) + ".pfx", reason="r" * 512) for i in range(100)]
+    with pytest.raises(ValueError, match="64 KiB"):
+        list(bakery.get_certificate_hygiene_files({"linux": {"approved_files": entries}}))
+
+
+def test_baked_acceptances_follow_real_linux_collector_schema(bakery, collector):
+    config = bakery.normalize_config({"linux": {"approved_files": [
+        _approval(finding_codes=sorted(bakery._FINDING_CODES)),
+    ]}})["linux"]
+    assert collector.validate_config(config) == config
+
+
+def test_windows_duplicate_approvals_use_ascii_case_without_rewriting_paths(bakery):
+    first = _approval(path=r"C:\Data\TLS\Service.pfx")
+    duplicate = _approval(path=r"c:\data\tls\service.pfx", sha256="A" * 64)
+    with pytest.raises(ValueError, match="Duplicate"):
+        bakery.normalize_config({"windows": {"approved_files": [first, duplicate]}})
+    distinct = [_approval(path="C:\\Data\\" + leaf + ".pfx") for leaf in ("İ", "i̇")]
+    result = bakery.normalize_config({"windows": {"approved_files": distinct}})["windows"]
+    assert result["approved_files"] == distinct

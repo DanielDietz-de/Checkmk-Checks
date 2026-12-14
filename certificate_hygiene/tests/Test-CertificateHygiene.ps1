@@ -108,6 +108,22 @@ function New-SyntheticUnmatchedPfx {
     }
 }
 
+function ConvertTo-TestSshField {
+    param([byte[]]$Bytes)
+    $length=$Bytes.Length
+    $prefix=[byte[]]@((($length -shr 24) -band 255),(($length -shr 16) -band 255),(($length -shr 8) -band 255),($length -band 255))
+    return ,([byte[]]($prefix+$Bytes))
+}
+
+function New-TestApproval {
+    <# Synthetic policy metadata only; no private bytes or stored passwords. #>
+    return [pscustomobject]@{
+        path='C:\fixture\leaf.key'; sha256=('AB'*32); owner='Example operations'
+        reason='Temporary reviewed exception'; expires='2027-12-31'
+        finding_codes=@('unassigned_private_key','duplicate_key_material')
+    }
+}
+
 $resources=[Collections.Generic.List[object]]::new()
 $temporary=$null
 try {
@@ -213,6 +229,35 @@ try {
     $badLegacy=$false
     try { [void](Get-HygienePemKeyEncryption ('RSA '+'PRIVATE KEY') ($legacyBody.Replace('00112233445566778899AABBCCDDEEFF','00'))) } catch { $badLegacy=$true }
     Assert-HygieneTest $badLegacy 'invalid legacy cipher IV yields unknown protection'
+    foreach ($cipherName in @('aes128-gcm@openssh.com','aes256-gcm@openssh.com','chacha20-poly1305@openssh.com')) {
+        $kdfOptions=[byte[]]((ConvertTo-TestSshField ([byte[]]::new(16)))+@(0,0,0,4))
+        $sshBody=[byte[]]($sshHeader+(ConvertTo-TestSshField ([Text.Encoding]::ASCII.GetBytes($cipherName)))+
+            (ConvertTo-TestSshField ([Text.Encoding]::ASCII.GetBytes('bcrypt')))+(ConvertTo-TestSshField $kdfOptions)+
+            @(0,0,0,1)+(ConvertTo-TestSshField ([byte[]]@(1,2,3)))+(ConvertTo-TestSshField ([byte[]]::new(16))))
+        $sshTagged=[byte[]]($sshBody+[byte[]]::new(16))
+        $aeadRecord=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((ConvertTo-TestPem ('OPENSSH '+'PRIVATE KEY') $sshTagged))) 'C:\fixture\aead-ssh.key' $installed
+        Assert-HygieneTest ($aeadRecord.private_key -eq $true -and $aeadRecord.encrypted -eq $true) 'OpenSSH AEAD encryption recognizes its 16-byte external authentication tag'
+        foreach ($tagSize in @(0,15,17)) {
+            $badTagged=[byte[]]($sshBody+[byte[]]::new($tagSize))
+            $badTagRecord=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((ConvertTo-TestPem ('OPENSSH '+'PRIVATE KEY') $badTagged))) 'C:\fixture\bad-aead-ssh.key' $installed
+            Assert-HygieneTest ($badTagRecord.private_key -eq $true -and $null -eq $badTagRecord.encrypted -and $null -ne $badTagRecord.error) 'missing truncated or extra OpenSSH AEAD tag stays unresolved'
+        }
+    }
+    $pemOverflow=ConvertFrom-HygieneMaterial ([Text.Encoding]::ASCII.GetBytes((($pem+[Environment]::NewLine)*129))) 'C:\fixture\too-many.pem' $installed
+    Assert-HygieneTest ($pemOverflow.error -eq 'material_resource_limit') 'PEM parser count limit is never hidden as generic format failure'
+    $pkcs7Fixture=[Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+    for ($i=0; $i -lt 129; $i++) {
+        $fixtureCertificate=New-TestCertificate -ExistingKey $leaf.key
+        $resources.Add($fixtureCertificate.cert)
+        [void]$pkcs7Fixture.Add($fixtureCertificate.cert)
+    }
+    $pkcs7Bytes=$pkcs7Fixture.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pkcs7)
+    $pkcs7Overflow=ConvertFrom-HygieneMaterial $pkcs7Bytes 'C:\fixture\too-many.p7b' $installed
+    Assert-HygieneTest ($pkcs7Overflow.error -eq 'material_resource_limit') 'PKCS7 certificate limit is never hidden as generic format failure'
+    foreach ($limitCode in @('pem_block_limit','pkcs7_certificate_limit','public_key_size_limit','private_key_count_limit')) {
+        $limitException=[Exception]::new($limitCode)
+        Assert-HygieneTest ((Get-HygieneResourceFailure $limitException) -eq 'material_resource_limit') 'explicit bounded parser errors retain non-acceptable resource classification'
+    }
     $pfx=$leaf.cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx,[string]::Empty)
     $container=ConvertFrom-HygieneMaterial $pfx 'C:\fixture\leaf.pfx.bak' $installed
     $boundedPfxAvailable=$null -ne ('System.Security.Cryptography.X509Certificates.X509CertificateLoader' -as [type])
@@ -275,6 +320,9 @@ try {
     $hostilePfx=ConvertTo-TestDer 48 ([byte[]]($prefix+$hugeMac))
     $hostile=ConvertFrom-HygieneMaterial $hostilePfx 'C:\fixture\hostile-iterations.pfx' $installed
     Assert-HygieneTest ($hostile.kind -eq 'container_unknown' -and $null -ne $hostile.error) '100 million MAC iterations rejected before native PFX derivation'
+    if ($boundedPfxAvailable) {
+        Assert-HygieneTest ($hostile.error -eq 'pfx_resource_limit') 'actual bounded .NET KDF limit is never hidden as password or format ambiguity'
+    }
     $nested=$keyDer
     for ($i=0; $i -lt 9; $i++) { $nested=ConvertTo-TestDer 48 ([byte[]](@(2,1,0)+$rsaAlgorithm+(ConvertTo-TestDer 4 $nested))) }
     Assert-HygieneTest ((Get-HygienePrivateKeyIdentity $nested) -eq '') 'nested private envelopes have bounded recursion'
@@ -317,6 +365,74 @@ try {
         try { [void](ConvertTo-HygieneConfiguration ($badInput | ConvertFrom-Json)) } catch { $rejected=$true }
         Assert-HygieneTest $rejected 'oversized or wrong-typed configuration remains rejected'
     }
+    foreach ($scalarConfig in @($true,42,3.5)) {
+        $scalarRejected=$false
+        try { [void](ConvertTo-HygieneConfiguration $scalarConfig) } catch { $scalarRejected=$_.Exception.Message -eq 'configuration_object_required' }
+        Assert-HygieneTest $scalarRejected 'scalar JSON configuration cannot silently expand to default full-drive scan'
+    }
+    $approval=New-TestApproval
+    $approval.path='C:/fixture/./leaf.key'
+    $approvals=ConvertTo-HygieneApprovals @($approval)
+    Assert-HygieneTest ($approvals.Count -eq 1 -and $approvals[0].path -ceq 'C:\fixture\leaf.key' -and $approvals[0].sha256 -ceq ('ab'*32)) 'baked acceptance normalizes exact path and whole-file hash'
+    $expiredApproval=New-TestApproval; $expiredApproval.expires='2020-02-29'
+    $expiredApprovals=ConvertTo-HygieneApprovals @($expiredApproval)
+    Assert-HygieneTest ($expiredApprovals.Count -eq 1 -and $expiredApprovals[0].expires -eq '2020-02-29') 'collector transports expired real dates for server-side expiry policy'
+    $approvalConfigInput=[pscustomobject]@{trusted_sids=@(); approved_files=@($approval)}
+    $approvalConfig=ConvertTo-HygieneConfiguration $approvalConfigInput
+    $approvalReport=New-HygieneReport $approvalConfig
+    $approvalReport.files.Add($mixed)
+    $approvalWire=(ConvertTo-HygieneAsciiJson $approvalReport) | ConvertFrom-Json
+    Assert-HygieneTest ($approvalWire.approved_files.Count -eq 1 -and $approvalWire.approved_files[0].finding_codes.Count -eq 2 -and $approvalWire.files[0].private_key -eq $true) 'approval report transport never removes private findings'
+    $duplicateApproval=New-TestApproval; $duplicateApproval.path='c:\FIXTURE\leaf.key'
+    $duplicateRejected=$false
+    try { [void](ConvertTo-HygieneApprovals @($approval,$duplicateApproval)) } catch { $duplicateRejected=$true }
+    Assert-HygieneTest $duplicateRejected 'same normalized Windows path and SHA cannot have duplicate acceptance entries'
+    foreach ($case in @(
+        @{name='path'; value='relative.key'},
+        @{name='path'; value='\\server\share\leaf.key'},
+        @{name='path'; value='C:\fixture\leaf.key:secret'},
+        @{name='path'; value='C:\fixture\*.key'},
+        @{name='path'; value='C:\fixture\[leaf].key'},
+        @{name='path'; value='C:\fixture\..\leaf.key'},
+        @{name='path'; value='C:\fixture\'},
+        @{name='path'; value='C:\'},
+        @{name='sha256'; value='bad'},
+        @{name='owner'; value=' '},
+        @{name='reason'; value=('x'*513)},
+        @{name='reason'; value=('bad'+[char]10+'reason')},
+        @{name='expires'; value='2026-02-30'},
+        @{name='expires'; value='2027-1-01'},
+        @{name='finding_codes'; value=@()},
+        @{name='finding_codes'; value=@('unknown_code')},
+        @{name='finding_codes'; value=@('key_exposure','key_exposure')},
+        @{name='finding_codes'; value='key_exposure'}
+    )) {
+        $invalidApproval=New-TestApproval
+        $invalidApproval.($case.name)=$case.value
+        $invalidRejected=$false
+        try { [void](ConvertTo-HygieneApprovals @($invalidApproval)) } catch { $invalidRejected=$true }
+        Assert-HygieneTest $invalidRejected 'invalid or overbroad acceptance fails closed'
+    }
+    $unicodeApproval=New-TestApproval
+    $unicodeApproval.path='C:\fixture\'+[char]0x0130+'.key'
+    $combiningApproval=New-TestApproval
+    $combiningApproval.path='C:\fixture\i'+[char]0x0307+'.key'
+    $unicodeAccepted=ConvertTo-HygieneApprovals @($unicodeApproval,$combiningApproval)
+    Assert-HygieneTest ($unicodeAccepted.Count -eq 2) 'distinct Unicode path spellings never share an approval identity'
+    $nonAsciiUpper=New-TestApproval
+    $nonAsciiUpper.path='C:\fixture\'+[char]0x00C4+'.key'
+    $nonAsciiLower=New-TestApproval
+    $nonAsciiLower.path='C:\fixture\'+[char]0x00E4+'.key'
+    $nonAsciiExact=ConvertTo-HygieneApprovals @($nonAsciiUpper,$nonAsciiLower)
+    Assert-HygieneTest ($nonAsciiExact.Count -eq 2) 'policy identity preserves exact non-ASCII case across Bakery collector and server'
+    $legacyApproval=New-TestApproval
+    $legacyApproval | Add-Member -NotePropertyName allow_ca_key -NotePropertyValue $true
+    $legacyRejected=$false
+    try { [void](ConvertTo-HygieneApprovals @($legacyApproval)) } catch { $legacyRejected=$true }
+    Assert-HygieneTest $legacyRejected 'baked acceptance rejects legacy blanket approval fields'
+    $tooManyRejected=$false
+    try { [void](ConvertTo-HygieneApprovals (@($approval)*1001)) } catch { $tooManyRejected=$true }
+    Assert-HygieneTest $tooManyRejected 'baked acceptance list retains finite count bound'
     $union=New-HygieneReport $cfg
     $unionCount=0; $unionBytes=0
     $unionPaths=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -385,6 +501,23 @@ try {
     })
     Add-HygieneCollectedRecord $certMore $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
     Assert-HygieneTest ($unionPaths['C:\fixture\certificate-union.cer'].certificates.Count -eq 512 -and $unionPaths['C:\fixture\certificate-union.cer'].error -eq 'certificate_metadata_limit') 'per-file certificate union stays within 512-record wire limit'
+    $mergeNumber=0
+    foreach ($protection in @($true,$null)) {
+        $mergeNumber++
+        $mergePath='C:\fixture\unknown-container-merge-'+$mergeNumber+'.key'
+        $unknownContainer=New-HygieneFileRecord $mergePath
+        $unknownContainer.sha256=$public.sha256; $unknownContainer.permissions='restricted'
+        $unknownContainer.kind='container_unknown'; $unknownContainer.error='container_protected_or_invalid'
+        Add-HygieneCollectedRecord $unknownContainer $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'index'
+        $laterPrivate=New-HygieneFileRecord $mergePath
+        $laterPrivate.sha256=$public.sha256; $laterPrivate.permissions='restricted'
+        $laterPrivate.private_key=$true; $laterPrivate.encrypted=$protection
+        $laterPrivate.kind=if ($protection -eq $true) { 'encrypted_private_key' } else { 'private_key' }
+        if ($null -eq $protection) { $laterPrivate.error='private_key_parse_failed' }
+        Add-HygieneCollectedRecord $laterPrivate $union ([ref]$unionCount) ([ref]$unionBytes) $unionPaths 'filesystem'
+        $mergedPrivate=$unionPaths[$mergePath]
+        Assert-HygieneTest ($mergedPrivate.kind -eq 'private_key' -and $mergedPrivate.private_key -eq $true -and $null -eq $mergedPrivate.encrypted -and $null -ne $mergedPrivate.error) 'unknown container plus encrypted or malformed key stays schema-valid private material with unknown protection'
+    }
     $hintCfg=Get-HygieneDefaults
     $hintReport=New-HygieneReport $hintCfg
     $disabledHints=Get-HygieneSearchHints $hintCfg $hintReport
@@ -555,11 +688,17 @@ try {
             $cfg.use_index_hints=$true
             $independentPath=Join-Path $temporary 'filesystem-only.cer'
             [IO.File]::WriteAllBytes($independentPath,$der)
+            $nativeApproval=New-TestApproval
+            $nativeApproval.path=$privatePath; $nativeApproval.sha256=$mixed.sha256
+            $nativeApproval.expires='2020-01-01'
+            $cfg.approved_files=ConvertTo-HygieneApprovals @($nativeApproval)
             $unionScan=Invoke-CertificateHygieneScan $cfg
             $samePath=@($unionScan.files | Where-Object { $_.path -eq $privatePath })
             $independentPathRecords=@($unionScan.files | Where-Object { $_.path -eq $independentPath })
             Assert-HygieneTest ($samePath.Count -eq 1 -and $samePath[0].discovery_sources.Count -eq 2 -and $unionScan.scan.index.inspected -eq 1) 'native scan independently validates indexed and filesystem overlap without duplicate records'
             Assert-HygieneTest ($independentPathRecords.Count -eq 1 -and $independentPathRecords[0].discovery_sources[0] -eq 'filesystem') 'full native traversal finds file absent from index'
+            Assert-HygieneTest ($unionScan.approved_files.Count -eq 1 -and $samePath[0].private_key -eq $true) 'native collection reports acceptance metadata without suppressing accepted file'
+            $cfg.approved_files=@()
             $cfg.max_files=1
             $indexOnlyScan=Invoke-CertificateHygieneScan $cfg
             Assert-HygieneTest ($indexOnlyScan.scan.limit_reached -and -not $indexOnlyScan.scan.complete -and $indexOnlyScan.files.Count -eq 1 -and $indexOnlyScan.files[0].private_key -eq $true) 'index-only private evidence survives independent filesystem budget exhaustion'

@@ -23,14 +23,14 @@ This package keeps these facts separate.
 
 No per-file service explosion is created. Details identify paths and reason
 codes, with critical findings first. Metrics count candidates, sensitive files,
-critical/warning findings, errors, scanned files, duration and report age.
+active critical/warning findings, accepted findings, errors, scanned files, duration and report age.
 
 | Observation | Default policy |
 | --- | --- |
 | Public certificate without a use/store match | Informational metadata; optional WARN |
 | Unencrypted private key without declared use or exact approval | CRIT |
 | Encrypted private key without declared use or exact approval | WARN |
-| Private-key PFX/P12 readable with an empty password | CRIT until exact-file approval; Windows full bag coverage remains UNKNOWN |
+| Private-key PFX/P12 readable with an empty password | CRIT until targeted approval; Windows full bag coverage remains unverified |
 | PFX, JKS or another container whose contents cannot be established | Unresolved; WARN finding, UNKNOWN coverage when inspection failed |
 | Sensitive file readable by an unapproved identity | CRIT |
 | Candidate or ancestor permits unapproved modification/replacement | CRIT |
@@ -52,30 +52,123 @@ Protected host JSON can list `known_used_files` with an exact `path` and
 service bindings. Declare both the key and its separate certificate if both
 are required; certificate validity is evaluated on declared certificate files.
 
-Checkmk Setup has **Certificate file hygiene** under service monitoring
-parameters. Configure narrow host conditions. `approved_files` requires:
+Version 1.1 accepts **individual finding codes** through the **Agent Bakery**.
+In **Certificate file hygiene collector (Linux, Windows)**, open the relevant
+**Linux** or **Windows** settings and enable **Accepted findings for exact files**.
+Use narrow host conditions. Each entry requires all six fields:
 
-- An exact absolute `path`, matching the collector output including case.
-- A SHA-256 `sha256` of the **entire file**, not a certificate thumbprint.
-- `owner`, `reason` and `expires` in YYYY-MM-DD format (inclusive UTC date).
-- Optional `allow_ca_key` for the reviewed CA role and `allow_duplicate` for
-  this particular copy. Both default to false.
+| Field | Required value |
+| --- | --- |
+| `path` | Exact absolute collector file path, no wildcard or directory approval. Linux is case-sensitive. Windows ignores ASCII letter case only; preserve non-ASCII characters exactly. |
+| `sha256` | SHA-256 of the **entire file**, 64 hexadecimal characters. A certificate thumbprint or public-key fingerprint is not interchangeable. |
+| `finding_codes` | One or more explicitly selected codes from the table below. No code is accepted implicitly. |
+| `owner` | Responsible team or role, at most 512 characters. |
+| `reason` | Specific false-positive explanation or approved business need, at most 512 characters. |
+| `expires` | Valid calendar date `YYYY-MM-DD`; valid through that UTC day's end. Expiry is evaluated using Checkmk server time. |
 
-No wildcard/directory approvals exist. Content replacement invalidates the
-approval. Installed-store matches and declared service use do not approve
-private-key containers. Approvals never suppress exposure, replaceability,
-scan errors, weak certificate parameters or declared certificate validity.
-Expired approvals remain a warning until reviewed or removed.
+**Example workflow:**
 
-Windows PFX inspection is deliberately partial even on the modern runtime.
-The bounded certificate loader does not prove that every orphaned or nested
-key/secret bag was inventoried. The collector uses the actual private-key
-object's public identity for correlation, and never treats a certificate-only
-collection as proof of a public-only PFX. Every Windows PFX report therefore
-retains `pfx_bag_inventory_unverified` (or a more specific inspection failure).
-An exact approval can remove the container-assignment finding; it cannot turn
-this coverage gap into OK. Confirmed critical findings still remain CRIT.
-This limitation also applies to an intentionally retained IIS CCS PFX.
+1. Open **Certificate file security** and inspect the path, finding code and
+   whole-file SHA-256 in the details. Confirm the file and its intended use.
+   If the report has no whole-file hash, resolve the read/size/change problem
+   first; a partial or unavailable file cannot receive a content-bound acceptance.
+2. Add one entry under the appropriate OS in the host-conditioned Bakery rule.
+   Select only the specific codes to accept. For example, a required restricted
+   private key may need `unassigned_private_key`; that selection does **not**
+   accept `key_exposure`, `file_replaceable`, a CA key or a duplicate copy.
+3. Set the owner, reason and expiry, then bake and distribute the updated agent
+   configuration through the existing deployment process.
+4. Allow the next asynchronous collector execution and agent fetch. Verify
+   **ACCEPTED; original CRIT/WARN**, owner, reason, expiry and source in the service
+   details. Accepted findings do not contribute to active WARN/CRIT counts.
+5. To revoke, remove the entry, re-bake/redeploy and obtain a fresh collector
+   report. A previously cached report retains its declarations until refreshed
+   or expired; removing a Bakery rule alone does not rewrite an agent cache.
+
+Manual deployment uses the same protected JSON contract. This is a structural
+example; replace the synthetic hash with the exact current whole-file hash:
+
+```json
+{
+  "approved_files": [
+    {
+      "path": "/srv/application/tls/server.key",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finding_codes": ["unassigned_private_key"],
+      "owner": "Application operations",
+      "reason": "Required TLS private key for the documented application",
+      "expires": "2027-03-31"
+    }
+  ]
+}
+```
+
+All original file facts remain in the report. The collector does not remove
+accepted files, skip their inspection or assign a monitoring severity. The
+Checkmk server validates and matches the declarations. A changed file hash,
+another path or another finding code does not match the acceptance. Identical
+matches from an index and the filesystem count once; the same material at a
+different path needs its own review. Expired declarations remain WARN until
+reviewed or removed, and the original findings become active again.
+
+| Finding code | Specific observation accepted |
+| --- | --- |
+| `unassigned_private_key` | Private key accessible without a supplied password, with no declared use |
+| `private_key_protection_unknown` | Unassigned private key whose protection is unknown |
+| `unassigned_encrypted_key` | Encrypted private key with no declared use |
+| `unapproved_key_container` | Private-key container accessible without a supplied password |
+| `container_unknown` | Container contents/protection unresolved |
+| `unparsed_candidate` | Certificate-like file not reliably identified |
+| `unassigned_public_certificate` | Public certificate without a use/store match when that policy is enabled |
+| `key_exposure` | Sensitive file accessible to an unapproved identity |
+| `file_replaceable` | File or parent permits unapproved modification/replacement |
+| `permissions_unknown` | This file's permission assessment unresolved |
+| `inspection_failed` | This file's inspection finding; independent scan failures remain active |
+| `ca_private_key` | Matching CA private key requiring an approved role |
+| `duplicate_key_material` | This particular duplicate copy |
+| `weak_certificate_crypto` | Legacy key/signature parameters in this file |
+| `certificate_not_yet_valid` | Declared certificate not yet valid |
+| `certificate_expired` | Declared certificate expired |
+| `certificate_expiry` | Declared certificate approaching expiry |
+
+A fully hashed false positive may explicitly accept its own identified content
+assessment and permission uncertainty. Both corresponding codes must be selected
+when both exist. The scan service reports accepted file assessments separately
+and retains raw error counters. This is an accepted inspection gap, not evidence
+that the parser verified the contents. Only recognized stable file-assessment
+codes qualify. Unknown failures, timeouts, parser/resource bounds, inaccessible
+paths, missing/truncated error records, stale reports and scan-wide failures
+remain active. No wildcard, blanket host or directory acceptance is available.
+The 1,000-entry limit is additionally constrained by the complete 64-KiB config
+limit; long paths or explanations can reach the byte limit sooner.
+
+Accepting `key_exposure` or `file_replaceable` is an explicit risk acceptance for
+that finding at that exact path/hash. File hashing does not bind ACL contents;
+it does not certify access controls or automatically expire merely because ACLs
+change. Review such exceptions particularly narrowly and use a finite expiry.
+
+The central **Certificate file hygiene** service-parameter rule offers the same
+optional **Accept only selected finding codes** field. Existing 1.0 entries
+without `finding_codes` retain legacy behavior: assignment/container findings,
+and optional `allow_ca_key` / `allow_duplicate`, are permitted, while exposure,
+replacement, inspection, weak crypto and certificate validity remain active.
+When `finding_codes` is selected, legacy switches do not add implicit permission.
+Equivalent central and baked targeted matches count once, with central audit
+text preferred. No host-provided `approved=true` or severity flag is honored.
+
+Bakery declarations travel through protected root/administrator-controlled host
+configuration, like declared file use. They are operator policy, not signed
+attestation by the Checkmk server. A root/SYSTEM compromise can already falsify
+all agent observations. Keep both agent configuration and transport protected.
+
+Windows PFX inspection is partial even on the modern runtime. The bounded
+certificate loader does not establish that every orphaned or nested key/secret
+bag was inventoried. Every Windows PFX retains `pfx_bag_inventory_unverified`
+(or a more specific failure). A legacy assignment approval alone leaves this
+UNKNOWN. A targeted acceptance may explicitly include `inspection_failed` for
+this stable, fully hashed per-file limitation, alongside the actual container
+and other findings. The service then records the accepted limitation; it never
+claims a complete bag inventory or proves strong password protection.
 
 Other parameters: `max_age=93600` seconds (26 hours),
 `minimum_rsa_bits=2048`, `expiry_warning_days=30`,
@@ -92,7 +185,8 @@ The monitored-host collector produces one ASCII-escaped JSON line in
 paths, file hashes, public-key fingerprints, certificate validity/algorithms,
 permission classifications, declarations and fixed error codes.
 There are no certificate subjects, raw ACL dumps, private bytes, passwords or
-exception text in the protocol. The Checkmk server independently validates it.
+raw exception messages in the protocol. Approval owner/reason text is operator
+metadata: do not put credentials or secret content in these fields. The Checkmk server independently validates it.
 
 - Checkmk agent-based API v2 and rulesets API v1. The repository runtime matrix
   installs and exercises the package on **2.4.0p34 and 2.5.0p9**; other patches
@@ -142,16 +236,19 @@ Install the 1.1 MKP **before** distributing 1.1 collectors. Under **Setup > Agen
 Windows, Linux, Solaris, AIX**, add the rule **Certificate file hygiene collector
 (Linux, Windows)** (`certificate_hygiene`). Restrict its host conditions to the
 intended server roles. The separate **Certificate file hygiene** service-parameter
-rule continues to control findings, expiry, freshness and exact-file approvals.
+rule continues to control thresholds, freshness and optional central approvals.
+The Bakery rule also manages targeted per-file acceptances under each OS.
 
 1. Enable the collector and choose `standard` or `large`.
 2. Review Linux and Windows roots, exclusions, known uses and trusted identities.
    Omitted roots use the default local scope. An explicit list replaces it.
 3. Set optional budget overrides and the scan interval. Enable filename-index hints
    only when desired; this does not enable or install an operating-system index.
-4. Bake the agent packages and distribute them through the existing Agent Updater
+4. Add any reviewed **Accepted findings for exact files** entries under Linux or
+   Windows, using the procedure above. Empty lists accept nothing.
+5. Bake the agent packages and distribute them through the existing Agent Updater
    or managed deployment. Check the effective roots and budgets in the scan service.
-5. Configure the periodic service-discovery rule described below, so new services
+6. Configure the periodic service-discovery rule described below, so new services
    are added automatically after the first collector report arrives.
 
 | Profile | Scan budget | Read budget | File budget | Candidate records |
@@ -293,6 +390,7 @@ Do not overwrite a managed configuration by hand: change its Bakery rule instead
 | `roots` | Linux `"auto"`; Windows `null` | A nonempty array of 1–64 absolute local directories replaces automatic scope. Windows accepts fixed local drive paths, not UNC/device paths. |
 | `excluded_paths` | Linux `/proc`, `/sys`, `/dev`; Windows empty | Literal exact path/subtree exclusions, not globs; at most 256 Linux or 128 Windows entries. Linux matching is case-sensitive, Windows case-insensitive. |
 | `known_used_files` | Empty | At most 1,000 exact `{path, purpose}` declarations. They do not expand search scope, prove live service use, or approve private containers. |
+| `approved_files` | Empty | At most 1,000 targeted `{path, sha256, finding_codes, owner, reason, expires}` declarations; whole config still at most 64 KiB. Server-side matching, no collector suppression. |
 | `allowed_group_ids` | Linux `[0]` | At most 64 explicitly reviewed numeric group IDs used for permission assessment. |
 | `trusted_sids` | Windows SYSTEM, Administrators, TrustedInstaller | At most 64 reviewed SIDs; broad Everyone/Users/Guests identities are rejected. Fixed trusted system identities remain included. |
 | `max_seconds` | 300 | Integer 1–7,200; cooperative collector budget, not a guarantee against blocked native I/O. |
@@ -307,7 +405,7 @@ The Bakery rule uses `enabled`, `profile`, `interval`, `budgets`, `use_index_hin
 and the `linux`/`windows` dictionaries. Its `use_index_hints` choice is emitted into
 both host JSON files; the remaining Bakery structure is not a host JSON field. `interval` is 60–86,400 seconds and must
 exceed the derived watchdog. `budgets` holds the four shared resource limits.
-Per-OS dictionaries hold scope, declarations, trust and parser-size limits.
+Per-OS dictionaries hold scope, declared use, targeted approvals, trust and parser-size limits.
 Omitted fields use defaults; unknown or malformed settings fail validation.
 
 Both collectors reject a missing explicitly selected config. The Windows launcher
@@ -482,7 +580,7 @@ not change security policy.
 Upgrade using the repository-built MKP and distribute matching collector
 versions/configuration through the same deployment process. For 1.0 to 1.1, update
 the server first: 1.1 can accept up to 5,000 candidate records and optional source/
-budget metadata, while still accepting 1.0 reports. Service names, policy rule IDs
+budget and targeted-approval metadata, while still accepting 1.0 reports. Service names, policy rule IDs
 and schema version 1 remain stable. Re-bake/redeploy 1.1 agents, ensure the Windows
 JSON exists before enabling the explicit launcher, and remove old manual collector
 copies only after verifying the managed deployment. The packaged Windows files
@@ -506,12 +604,15 @@ Windows CI exercises Windows PowerShell 5.1 restricted-mode behavior and the
 modern PowerShell runtime with generated material, including persistent
 key-store side-effect checks. The normal repository pipeline builds
 the MKP and runs the installed collector, parser and real Checkmk Result/rule
-classes in both pinned Checkmk containers. No checked-in private-key fixtures
-or substituted API classes are used for that site-runtime test.
+classes in both pinned Checkmk containers. The runtime test also sends a targeted approval through the actual collector and
+check, then changes the file and requires CRIT to return. No checked-in private-key
+fixtures or substituted API classes are used for that site-runtime test.
 CI evidence belongs to the reviewed commit; this does not assert a production
 fleet rollout or live-host operating-system certification.
 
 - [Checkmk plug-in APIs](https://docs.checkmk.com/plugin-api/latest/)
+- [Checkmk Agent Bakery API](https://docs.checkmk.com/latest/en/bakery_api.html)
+- [Microsoft Windows Search SQL examples](https://learn.microsoft.com/en-us/windows/win32/search/using-sql-and-aqs-to-query-the-index)
 - [Checkmk Windows agent configuration](https://docs.checkmk.com/latest/en/agent_windows.html)
 - [Checkmk Linux agent](https://docs.checkmk.com/latest/en/agent_linux.html)
 - [Microsoft bounded PKCS12 loading](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.pkcs12loaderlimits)

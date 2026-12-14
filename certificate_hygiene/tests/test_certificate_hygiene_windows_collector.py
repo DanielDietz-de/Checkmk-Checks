@@ -27,6 +27,7 @@ def test_windows_defaults_are_bounded_and_do_not_grant_broad_trust():
     assert config["roots"] is None
     assert config["excluded_paths"] == []
     assert config["known_used_files"] == []
+    assert config["approved_files"] == []
     assert config["use_index_hints"] is False
     assert set(config["trusted_sids"]) == {"S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
     assert 0 < config["max_seconds"] <= 300

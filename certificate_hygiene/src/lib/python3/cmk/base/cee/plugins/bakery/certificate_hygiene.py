@@ -1,9 +1,9 @@
 """Bake bounded certificate hygiene collectors and protected declarative configuration.
 
 This site-side Bakery API v1 plug-in accepts explicit host rules, validates every
-scope and resource limit, and produces local Linux/Windows artifacts. It never
-reads host files, queries an index, or grants file exceptions. Invalid rules stop
-baking instead of silently expanding the requested scope. The Windows launcher
+scope, resource limit and exact-file operator approval before producing local
+Linux/Windows artifacts. The central check evaluates approvals; raw observations
+remain intact. Invalid rules stop baking instead of expanding scope. The Windows launcher
 is the only executable plug-in; its PowerShell payload belongs in the agent bin
 directory. Relative v1 imports preserve Checkmk 2.4 and 2.5 compatibility.
 """
@@ -11,6 +11,7 @@ directory. Relative v1 imports preserve Checkmk 2.4 and 2.5 compatibility.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date, timedelta
 import json
 import ntpath
 from pathlib import Path
@@ -39,6 +40,15 @@ _TRUSTED_SIDS = [
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
 ]
 _BROAD_SIDS = {"S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-32-546"}
+_APPROVAL_FIELDS = {"path", "sha256", "owner", "reason", "expires", "finding_codes"}
+_FINDING_CODES = frozenset({
+    "key_exposure", "file_replaceable", "permissions_unknown", "inspection_failed",
+    "unassigned_private_key", "private_key_protection_unknown", "unassigned_encrypted_key",
+    "unapproved_key_container", "container_unknown", "unparsed_candidate",
+    "unassigned_public_certificate", "ca_private_key", "weak_certificate_crypto",
+    "certificate_not_yet_valid", "certificate_expired", "certificate_expiry",
+    "duplicate_key_material",
+})
 
 
 def _mapping(value: Any, allowed: set[str], context: str) -> dict:
@@ -107,11 +117,61 @@ def _usage(value: Any, platform: str) -> list[dict[str, str]]:
     return result
 
 
+def _approved_files(value: Any, platform: str) -> list[dict]:
+    """Validate finite operator approvals without filtering any collector observations."""
+    if not isinstance(value, list) or len(value) > 1000:
+        raise ValueError("Invalid certificate hygiene approved files")
+    result = []
+    seen = set()
+    for raw in value:
+        entry = _mapping(raw, _APPROVAL_FIELDS, "file approval")
+        if set(entry) != _APPROVAL_FIELDS:
+            raise ValueError("Certificate hygiene approval requires all six fields")
+        path = _path(entry["path"], platform)
+        path_module = posixpath if platform == "linux" else ntpath
+        forbidden = '*?[]<>"|' if platform == "windows" else "*?[]"
+        if (path != entry["path"] or not path_module.basename(path)
+                or any(char in path for char in forbidden)):
+            raise ValueError("Certificate hygiene approval requires an exact canonical file path")
+        digest = entry["sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9A-Fa-f]{64}", digest):
+            raise ValueError("Invalid certificate hygiene approval SHA-256")
+        digest = digest.lower()
+        for key in ("owner", "reason"):
+            text = entry[key]
+            if (not isinstance(text, str) or not text.strip() or len(text) > 512
+                    or any(ord(char) < 32 or ord(char) == 127 for char in text)):
+                raise ValueError("Invalid certificate hygiene approval " + key)
+        expires = entry["expires"]
+        if not isinstance(expires, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", expires):
+            raise ValueError("Invalid certificate hygiene approval expiry")
+        try:
+            date.fromisoformat(expires) + timedelta(days=1)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Invalid certificate hygiene approval expiry") from exc
+        codes = entry["finding_codes"]
+        if (not isinstance(codes, list) or not 1 <= len(codes) <= len(_FINDING_CODES)
+                or any(not isinstance(code, str) or code not in _FINDING_CODES for code in codes)
+                or len(set(codes)) != len(codes)):
+            raise ValueError("Invalid certificate hygiene approval finding codes")
+        # Windows paths compare ASCII case-insensitively without Unicode folding,
+        # which could collapse distinct on-disk filenames into one approval.
+        identity_path = path.translate(str.maketrans(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+        )) if platform == "windows" else path
+        identity = (identity_path, digest)
+        if identity in seen:
+            raise ValueError("Duplicate certificate hygiene file approval")
+        seen.add(identity)
+        result.append({**entry, "path": path, "sha256": digest, "finding_codes": list(codes)})
+    return result
+
+
 def _platform_config(platform: str, value: Any, budget: dict, use_index_hints: bool) -> dict:
     """Construct one complete collector configuration with platform-specific bounds."""
     trust_key = "allowed_group_ids" if platform == "linux" else "trusted_sids"
     source = _mapping(
-        value, {"roots", "excluded_paths", "known_used_files", trust_key,
+        value, {"roots", "excluded_paths", "known_used_files", "approved_files", trust_key,
                 "max_file_size", "content_scan_bytes"}, platform + " configuration",
     )
     config = dict(budget)
@@ -127,6 +187,7 @@ def _platform_config(platform: str, value: Any, budget: dict, use_index_hints: b
     if platform == "linux" and "/" in config["excluded_paths"]:
         raise ValueError("The Linux root directory cannot be excluded")
     config["known_used_files"] = _usage(source.get("known_used_files", []), platform)
+    config["approved_files"] = _approved_files(source.get("approved_files", []), platform)
     config["max_file_size"] = _integer(
         source.get("max_file_size", 2097152), 1024,
         8388608 if platform == "linux" else 2097152, "max_file_size",

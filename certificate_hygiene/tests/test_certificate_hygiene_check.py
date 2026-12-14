@@ -696,3 +696,248 @@ def test_different_paths_with_same_key_are_not_deduplicated_as_search_overlap(ch
     finding = result(check, report(first, second))
     assert finding.details.count("duplicate_key_material") == 2
     assert first["path"] in finding.details and second["path"] in finding.details
+
+
+
+def targeted_approval(file, *codes, **changes):
+    """Use the common six-field Bakery/central targeted acceptance contract."""
+    entry = approval(file)
+    entry.pop("allow_ca_key")
+    entry.pop("allow_duplicate")
+    entry["finding_codes"] = list(codes)
+    entry.update(changes)
+    return entry
+
+
+@pytest.mark.parametrize("source", ["host", "check"])
+def test_targeted_approval_accepts_only_selected_code_and_retains_audit(check, source):
+    file = candidate(permissions="exposed")
+    entry = targeted_approval(file, "unassigned_private_key")
+    data = report(file, approved_files=[entry] if source == "host" else [])
+    params = {} if source == "host" else {"approved_files": [entry]}
+    finding = result(check, data, params=params)
+    assert finding.state == FakeState.CRIT
+    assert "[CRIT] key_exposure" in finding.details
+    assert "[ACCEPTED; original CRIT] unassigned_private_key" in finding.details
+    assert "1 accepted findings" in finding.summary
+    assert entry["owner"] in finding.details and entry["reason"] in finding.details
+    assert entry["expires"] in finding.details and FILE_HASH in finding.details
+    entry["finding_codes"].append("key_exposure")
+    finding = result(check, data, params=params)
+    assert finding.state == FakeState.OK
+    assert "2 accepted findings" in finding.summary
+    assert "[ACCEPTED; original CRIT] key_exposure" in finding.details
+
+
+@pytest.mark.parametrize("changes", [
+    {"sha256": "d" * 64}, {"path": "/srv/example/another.key"}, {"sha256": None},
+])
+def test_targeted_approval_never_accepts_changed_unhashed_or_other_file(check, changes):
+    file = candidate()
+    entry = targeted_approval(file, "unassigned_private_key")
+    file.update(changes)
+    finding = result(check, report(file, approved_files=[entry]))
+    assert finding.state == FakeState.CRIT
+    assert "[CRIT] unassigned_private_key" in finding.details
+    assert "ACCEPTED" not in finding.details
+
+
+def test_targeted_acceptance_does_not_inherit_legacy_assignment_or_ca_switches(check):
+    file = candidate(is_ca_key=True)
+    entry = targeted_approval(file, "ca_private_key", allow_ca_key=True, allow_duplicate=True)
+    finding = result(check, report(file), params={"approved_files": [entry]})
+    assert finding.state == FakeState.CRIT
+    assert "[CRIT] unassigned_private_key" in finding.details
+    assert "[ACCEPTED; original CRIT] ca_private_key" in finding.details
+
+
+def test_targeted_duplicate_acceptance_applies_only_to_selected_path(check):
+    first = candidate(references=["declared:service"])
+    second = candidate(path="/srv/example/key-copy.pem", references=["declared:service"])
+    entry = targeted_approval(first, "duplicate_key_material")
+    finding = result(check, report(first, second, approved_files=[entry]))
+    assert finding.state == FakeState.WARN
+    assert "[WARN] duplicate_key_material: " + second["path"] in finding.details
+    assert "[ACCEPTED; original WARN] duplicate_key_material: " + first["path"] in finding.details
+
+
+@pytest.mark.parametrize("source", ["host", "check"])
+def test_targeted_windows_matching_is_case_insensitive_without_affecting_other_copies(check, source):
+    file = candidate(path=r"C:\Example\KEY.pem")
+    entry = targeted_approval(file, "unassigned_private_key", path=r"c:\example\key.pem")
+    data = report(file, platform="windows", approved_files=[entry] if source == "host" else [])
+    params = {} if source == "host" else {"approved_files": [entry]}
+    assert result(check, data, params=params).state == FakeState.OK
+    data["files"][0]["path"] = r"C:\Other\key.pem"
+    assert result(check, data, params=params).state == FakeState.CRIT
+
+
+@pytest.mark.parametrize("change", [
+    {"finding_codes": []}, {"finding_codes": ["not_a_finding"]},
+    {"finding_codes": ["approval_expired"]}, {"finding_codes": ["runtime_limit"]},
+    {"finding_codes": ["unassigned_private_key"] * 2}, {"finding_codes": [True]},
+    {"finding_codes": [{}]}, {"path": "/srv/*/key.pem"}, {"path": "/srv/../key.pem"},
+    {"path": "/"}, {"sha256": "a" * 63}, {"reason": " "}, {"owner": "bad\nowner"},
+    {"expires": "2026-02-30"}, {"expires": "2026-2-1"}, {"allow_ca_key": True},
+    {"accepted": True}, {"state": 0},
+])
+def test_invalid_targeted_host_approval_cannot_hide_critical_file_evidence(check, change):
+    file = candidate()
+    entry = targeted_approval(file, "unassigned_private_key", **change)
+    finding = result(check, report(file, approved_files=[entry]))
+    assert finding.state == FakeState.CRIT
+    assert "invalid policy" in finding.summary
+    assert "[CRIT] unassigned_private_key" in finding.details
+    assert "ACCEPTED" not in finding.details
+
+
+@pytest.mark.parametrize("declarations", [None, True, 1, {}, "approved", [None], [True]])
+def test_invalid_host_approval_block_preserves_confirmed_risk(check, declarations):
+    data = report(candidate(), approved_files=declarations)
+    assert "error" not in parsed(check, data)
+    finding = result(check, data)
+    assert finding.state == FakeState.CRIT
+    assert "invalid policy" in finding.summary
+
+
+def test_targeted_host_approvals_expire_using_server_time_and_remain_visible(check, monkeypatch):
+    file = candidate()
+    entry = targeted_approval(file, "unassigned_private_key", expires="2026-01-15")
+    data = report(file, approved_files=[entry])
+    assert result(check, data).state == FakeState.OK
+    midnight = datetime(2026, 1, 16, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(check.time, "time", lambda: midnight)
+    data["observed_at"] = midnight
+    finding = result(check, data)
+    assert finding.state == FakeState.CRIT
+    assert "approval_expired" in finding.details
+    assert "ACCEPTED" not in finding.details
+    data["files"] = []
+    data["scan"]["candidate_files"] = 0
+    assert result(check, data).state == FakeState.WARN
+
+
+def test_identical_central_and_baked_acceptances_count_once(check):
+    file = candidate()
+    entry = targeted_approval(file, "unassigned_private_key")
+    data = report(file, approved_files=[entry])
+    params = {"approved_files": [{**entry, "owner": "Central owner"}]}
+    section = parsed(check, data)
+    output = list(check.check_certificate_hygiene_findings(params, section))
+    assert output[0].state == FakeState.OK
+    assert output[0].details.count("[ACCEPTED") == 1
+    assert "Central owner" in output[0].details
+    metrics = {item.args[0]: item.args[1] for item in output if item.api_type == "Metric"}
+    assert metrics["certificate_critical_findings"] == 0
+    assert metrics["certificate_accepted_findings"] == 1
+
+
+def test_duplicate_baked_declarations_fail_closed(check):
+    file = candidate()
+    entry = targeted_approval(file, "unassigned_private_key")
+    finding = result(check, report(file, approved_files=[entry, entry]))
+    assert finding.state == FakeState.CRIT and "invalid policy" in finding.summary
+
+
+def test_fully_hashed_false_positive_can_accept_its_own_inspection_gap(check):
+    file = candidate("unparsed_certificate", error="pem_format_unparsed", permissions="unknown")
+    entry = targeted_approval(file, "unparsed_candidate", "inspection_failed", "permissions_unknown")
+    data = report(file, approved_files=[entry])
+    data["scan"].update(complete=False, error_count=2, errors=[
+        {"code": "pem_format_unparsed", "path": file["path"]},
+        {"code": "acl_unavailable", "path": file["path"]},
+    ])
+    before = copy.deepcopy(data)
+    finding = result(check, data)
+    health = result(check, data, "scan")
+    assert finding.state == health.state == FakeState.OK
+    assert "3 accepted findings" in finding.summary
+    assert "accepted file assessment" in health.summary
+    assert "raw scan errors retained" in health.details
+    assert data == before
+    entry["finding_codes"].remove("permissions_unknown")
+    assert result(check, data).state == FakeState.UNKNOWN
+    assert result(check, data, "scan").state == FakeState.UNKNOWN
+
+
+@pytest.mark.parametrize("extra", ["runtime", "stale", "missing_errors", "other_path", "unknown_abort"])
+def test_file_acceptances_do_not_hide_independent_scan_failures(check, extra):
+    file = candidate("unparsed_certificate", error="pem_format_unparsed")
+    entry = targeted_approval(file, "unparsed_candidate", "inspection_failed")
+    data = report(file, approved_files=[entry])
+    data["scan"].update(complete=False, error_count=1, errors=[
+        {"code": "pem_format_unparsed", "path": file["path"]},
+    ])
+    if extra == "runtime":
+        data["scan"]["limit_reached"] = True
+    elif extra == "stale":
+        data["observed_at"] = NOW - 2 * DAY
+    elif extra == "missing_errors":
+        data["scan"]["error_count"] = 2
+    elif extra == "other_path":
+        data["scan"]["errors"][0]["path"] = "/not/the/approved/file"
+    else:
+        data["scan"].update(error_count=0, errors=[])
+    assert result(check, data).state == FakeState.UNKNOWN
+    assert result(check, data, "scan").state == (FakeState.CRIT if extra == "stale" else FakeState.UNKNOWN)
+
+
+def test_active_findings_precede_acceptances_when_details_are_bounded(check):
+    first = candidate(path="/srv/a.key")
+    second = candidate(path="/srv/z.key", sha256="d" * 64, key_fingerprints=["e" * 64])
+    entry = targeted_approval(first, "unassigned_private_key")
+    finding = result(check, report(first, second, approved_files=[entry]), params={"max_details": 1})
+    assert finding.state == FakeState.CRIT
+    assert "[CRIT] unassigned_private_key: " + second["path"] in finding.details
+    assert "[ACCEPTED" not in finding.details
+    assert "1 accepted findings" in finding.summary
+
+
+
+def test_unicode_windows_filenames_cannot_share_a_targeted_acceptance(check):
+    first = candidate(path="C:\\Example\\İ.key")
+    second = candidate(path="C:\\Example\\i\u0307.key")
+    entry = targeted_approval(first, "unassigned_private_key", "duplicate_key_material")
+    finding = result(check, report(first, second, platform="windows", approved_files=[entry]))
+    assert finding.state == FakeState.CRIT
+    assert "[CRIT] unassigned_private_key: " + second["path"] in finding.details
+    assert "[ACCEPTED; original CRIT] unassigned_private_key: " + first["path"] in finding.details
+
+
+def test_typo_in_finding_codes_cannot_turn_into_legacy_blanket_approval(check):
+    file = candidate()
+    entry = approval(file, finding_code="key_exposure")
+    finding = result(check, report(file), params={"approved_files": [entry]})
+    assert finding.state == FakeState.CRIT
+    assert "invalid policy" in finding.summary
+
+
+@pytest.mark.parametrize("code", [
+    "pem_block_limit", "openssl_timeout", "file_limit", "directory_unreadable",
+    "der_element_bound", "material_resource_limit", "pfx_resource_limit", "unknown_error",
+])
+def test_file_acceptance_never_explains_away_limits_or_unknown_scan_errors(check, code):
+    file = candidate("unparsed_certificate", error=code)
+    entry = targeted_approval(file, "unparsed_candidate", "inspection_failed")
+    data = report(file, approved_files=[entry])
+    data["scan"].update(complete=False, error_count=1, errors=[{"code": code, "path": file["path"]}])
+    assert result(check, data, "scan").state == FakeState.UNKNOWN
+    assert result(check, data).state == FakeState.UNKNOWN
+
+
+def test_targeted_windows_assessment_matching_handles_ascii_case_in_error_paths(check):
+    file = candidate("unparsed_certificate", path=r"C:\Example\FILE.pem", error="unsupported_pem_material")
+    entry = targeted_approval(file, "unparsed_candidate", "inspection_failed")
+    data = report(file, platform="windows", approved_files=[entry])
+    data["scan"].update(complete=False, error_count=1, errors=[
+        {"code": file["error"], "path": r"c:\example\file.pem"},
+    ])
+    assert result(check, data, "scan").state == FakeState.OK
+
+
+@pytest.mark.parametrize("observed_at", [NOW - 2 * DAY, NOW + 301])
+def test_invalid_host_approval_cannot_downgrade_stale_or_future_scan_critical(check, observed_at):
+    data = report(approved_files=None, observed_at=observed_at)
+    finding = result(check, data, "scan")
+    assert finding.state == FakeState.CRIT
+    assert "invalid policy" in finding.summary

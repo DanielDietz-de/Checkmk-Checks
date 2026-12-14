@@ -186,6 +186,7 @@ function New-HygieneReport {
             }
             index = [ordered]@{provider='none'; status='disabled'; candidates=0; inspected=0}
         }
+        approved_files = @($Configuration.approved_files)
         files = [Collections.Generic.List[object]]::new()
     }
 }
@@ -204,6 +205,7 @@ function Get-HygieneDefaults {
     <# Limits also bound parser work and serialized monitoring output. #>
     return @{
         roots = $null; excluded_paths = @(); known_used_files = @()
+        approved_files = @()
         trusted_sids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
         max_seconds = 300; max_files = 500000; max_candidates = 1000
         max_file_size = 2097152; content_scan_bytes = 65536
@@ -321,11 +323,80 @@ function Read-HygieneConfiguration {
     return ConvertTo-HygieneConfiguration (ConvertFrom-Json -InputObject $raw -ErrorAction Stop)
 }
 
+function ConvertTo-HygieneApprovalPath {
+    <# Normalize an exact DOS file path lexically, without touching the filesystem.
+       This preserves case in reports; approval identity later folds ASCII case only. #>
+    param([string]$Path)
+    if (-not (Test-HygieneLocalPath $Path) -or $Path -match '[\x00-\x1f\x7f*?\[\]<>"|]') {
+        throw 'configuration_approval_path'
+    }
+    $normalized=$Path.Replace('/','\')
+    if ($normalized.EndsWith('\') -or $normalized.Split('\') -contains '..') { throw 'configuration_approval_path' }
+    $parts=[Collections.Generic.List[string]]::new()
+    foreach ($part in $normalized.Substring(3).Split('\')) {
+        if ($part -eq '' -or $part -eq '.') { continue }
+        $parts.Add($part)
+    }
+    if ($parts.Count -eq 0) { throw 'configuration_approval_path' }
+    return $normalized.Substring(0,3)+($parts -join '\')
+}
+
+function ConvertTo-HygieneApprovals {
+    <# Validate baked acceptance declarations; the collector never applies them.
+       Whole-file hashes, exact paths, finding codes and expiry remain server policy. #>
+    param([object]$Value)
+    if ($Value -isnot [array] -or $Value.Count -gt 1000) { throw 'configuration_approvals' }
+    $allowed=@('key_exposure','file_replaceable','permissions_unknown','inspection_failed','unassigned_private_key',
+        'private_key_protection_unknown','unassigned_encrypted_key','unapproved_key_container','container_unknown',
+        'unparsed_candidate','unassigned_public_certificate','ca_private_key','weak_certificate_crypto',
+        'certificate_not_yet_valid','certificate_expired','certificate_expiry','duplicate_key_material')
+    $fields=@('path','sha256','owner','reason','expires','finding_codes')
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $accepted=[Collections.Generic.List[object]]::new()
+    foreach ($entry in $Value) {
+        if ($null -eq $entry -or @($entry.PSObject.Properties).Count -ne $fields.Count) { throw 'configuration_approval_fields' }
+        foreach ($property in $entry.PSObject.Properties) {
+            if ($property.Name -cnotin $fields) { throw 'configuration_approval_fields' }
+        }
+        if ($entry.path -isnot [string]) { throw 'configuration_approval_path' }
+        $path=ConvertTo-HygieneApprovalPath $entry.path
+        if ($entry.sha256 -isnot [string] -or $entry.sha256 -cnotmatch '^[A-Fa-f0-9]{64}$') { throw 'configuration_approval_hash' }
+        foreach ($name in @('owner','reason')) {
+            if ($entry.$name -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.$name) -or
+                $entry.$name.Length -gt 512 -or $entry.$name -match '[\x00-\x1f\x7f]') { throw 'configuration_approval_text' }
+        }
+        if ($entry.expires -isnot [string] -or $entry.expires -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') {
+            throw 'configuration_approval_expiry'
+        }
+        [void][datetime]::ParseExact($entry.expires,'yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None)
+        if ($entry.finding_codes -isnot [array] -or $entry.finding_codes.Count -lt 1 -or $entry.finding_codes.Count -gt 17) {
+            throw 'configuration_approval_codes'
+        }
+        $codes=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($code in $entry.finding_codes) {
+            if ($code -isnot [string] -or $code -cnotin $allowed -or -not $codes.Add($code)) { throw 'configuration_approval_codes' }
+        }
+        $hash=$entry.sha256.ToLowerInvariant()
+        # Policy identity matches the Bakery and server: ASCII case only.
+        # Unicode names remain exact so distinct copies cannot share an acceptance.
+        $identityPath=$path
+        for ($ascii=65; $ascii -le 90; $ascii++) {
+            $identityPath=$identityPath.Replace([char]$ascii,[char]($ascii+32))
+        }
+        if (-not $seen.Add($identityPath+'|'+$hash)) { throw 'configuration_duplicate_approval' }
+        $accepted.Add([ordered]@{
+            path=$path; sha256=$hash; owner=$entry.owner; reason=$entry.reason; expires=$entry.expires
+            finding_codes=@($entry.finding_codes)
+        })
+    }
+    return ,@($accepted.ToArray())
+}
+
 function ConvertTo-HygieneConfiguration {
     <# Validate declarative data independently from the protected-file boundary. #>
     param([object]$Value)
     $cfg=Get-HygieneDefaults
-    if ($null -eq $value -or $value -is [array] -or $value -is [string]) { throw 'configuration_object_required' }
+    if ($Value -isnot [pscustomobject]) { throw 'configuration_object_required' }
     foreach ($property in $value.PSObject.Properties) {
         if (-not $cfg.ContainsKey($property.Name)) { throw 'configuration_unknown_key' }
         $cfg[$property.Name] = $property.Value
@@ -367,6 +438,7 @@ function ConvertTo-HygieneConfiguration {
             throw 'configuration_known_file_invalid'
         }
     }
+    $cfg.approved_files=ConvertTo-HygieneApprovals $cfg.approved_files
     return $cfg
 }
 
@@ -690,13 +762,16 @@ function Get-HygieneOpenSshEncryption {
     $kdf=[Text.Encoding]::ASCII.GetString($Bytes,$kdfField.content,$kdfField.length)
     $count=([int64]$Bytes[$at]*16777216)+([int64]$Bytes[$at+1]*65536)+([int64]$Bytes[$at+2]*256)+$Bytes[$at+3]
     $at+=4
-    if ($count -lt 1 -or $count -gt 128) { throw 'invalid_openssh_key_count' }
+    if ($count -lt 1) { throw 'invalid_openssh_key_count' }
+    if ($count -gt 128) { throw 'private_key_count_limit' }
     for ($n=0; $n -lt $count; $n++) {
         $publicField=Read-HygieneSshField $Bytes ([ref]$at)
         if ($publicField.length -eq 0) { throw 'empty_openssh_public_key' }
     }
     $privateField=Read-HygieneSshField $Bytes ([ref]$at)
-    if ($at -ne $Bytes.Length -or $privateField.length -lt 8) { throw 'invalid_openssh_private_payload' }
+    # OpenSSH's authenticated ciphers append their tag outside the encoded string.
+    $tagLength=if ($cipher -in @('aes128-gcm@openssh.com','aes256-gcm@openssh.com','chacha20-poly1305@openssh.com')) { 16 } else { 0 }
+    if ($at+$tagLength -ne $Bytes.Length -or $privateField.length -lt 8) { throw 'invalid_openssh_private_payload' }
     if ($cipher -eq 'none') {
         if ($kdf -ne 'none' -or $options.length -ne 0) { throw 'inconsistent_openssh_protection' }
         for ($n=0; $n -lt 4; $n++) {
@@ -791,7 +866,11 @@ function Get-HygienePfxPrivateIdentity {
         }
         if ($null -eq $privateObject) { return '' }
         return Get-HygieneHash $privateObject.ExportSubjectPublicKeyInfo()
-    } catch { return '' }
+    } catch {
+        $resource=Get-HygieneResourceFailure $_.Exception
+        if ($resource) { throw $resource }
+        return ''
+    }
     finally { if ($null -ne $privateObject) { $privateObject.Dispose() } }
 }
 
@@ -806,6 +885,24 @@ function Set-HygienePrivateHeaderEvidence {
         $Record.kind='private_key'; $Record.is_ca_key=$null
         if ($null -eq $Record.error) { $Record.error='private_key_inspection_incomplete' }
     }
+}
+
+function Get-HygieneResourceFailure {
+    <# Preserve bounded-parser failures as fixed codes; never return exception text. #>
+    param([Exception]$Exception)
+    $current=$Exception
+    for ($depth=0; $depth -lt 8 -and $null -ne $current; $depth++) {
+        $type=$current.GetType().FullName
+        if ($type -eq 'System.Security.Cryptography.X509Certificates.Pkcs12LoadLimitExceededException' -or
+            $current.Message -in @('container_certificate_limit','pfx_resource_limit')) { return 'pfx_resource_limit' }
+        if ($current -is [Text.RegularExpressions.RegexMatchTimeoutException] -or
+            $current -is [TimeoutException] -or $current -is [OutOfMemoryException] -or
+            $current.Message -in @('pem_block_limit','pkcs7_certificate_limit','public_key_size_limit',
+                'private_key_identity_limit','private_key_count_limit','material_resource_limit')) { return 'material_resource_limit' }
+        $current=$current.InnerException
+    }
+    if ($null -ne $current) { return 'material_resource_limit' }
+    return ''
 }
 
 function ConvertFrom-HygieneMaterial {
@@ -825,7 +922,7 @@ function ConvertFrom-HygieneMaterial {
         [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(1)).Count
     $private = $privateHeaderCount -gt 0
     $unencrypted = $false; $encrypted = $false; $unknownKey = $private
-    $caPrivate = $false; $parsedCert = $false; $containerOpened=$false
+    $caPrivate = $false; $parsedCert = $false; $containerOpened=$false; $resourceFailure=''
     $container = $Path -match '(?i)\.(?:pfx|p12|pkcs12|jks|jceks|keystore|bks)(?:\.[^\\/]*)?$'
     $contentType = [Security.Cryptography.X509Certificates.X509ContentType]::Unknown
     try { $contentType=[Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($Bytes) }
@@ -840,7 +937,7 @@ function ConvertFrom-HygieneMaterial {
         # malformed outer CERTIFICATE or PRIVATE block. Header counts also retain
         # positive evidence when an END marker is absent entirely.
         foreach ($candidateBlock in $privatePem.Matches($text)) {
-            if ($processedKeyBlocks -ge 128) { $invalidPrivate=$true; $record.error='private_key_identity_limit'; break }
+            if ($processedKeyBlocks -ge 128) { $invalidPrivate=$true; $record.error='private_key_identity_limit'; $resourceFailure='material_resource_limit'; break }
             $processedKeyBlocks++
             $label=$candidateBlock.Groups['label'].Value
             try {
@@ -851,7 +948,12 @@ function ConvertFrom-HygieneMaterial {
                     if ($keyIdentity) { [void]$keys.Add($keyIdentity) }
                     else { $record.error='key_identity_unresolved' }
                 }
-            } catch { $invalidPrivate=$true; $record.error='private_key_parse_failed' }
+            } catch {
+                $invalidPrivate=$true
+                $resource=Get-HygieneResourceFailure $_.Exception
+                if ($resource) { $resourceFailure=$resource; $record.error=$resource }
+                else { $record.error='private_key_parse_failed' }
+            }
         }
         $unknownKey=$invalidPrivate -or $privateHeaderCount -gt $processedKeyBlocks
         if ($privateHeaderCount -gt $processedKeyBlocks -and $null -eq $record.error) {
@@ -867,7 +969,11 @@ function ConvertFrom-HygieneMaterial {
                         [Security.Cryptography.X509Certificates.X509ContentType]::Cert) { throw 'pem_certificate_type' }
                     $cert=[Security.Cryptography.X509Certificates.X509Certificate2]::new($der)
                     $certificates.Add((Get-HygieneCertificateMetadata $cert)); $parsedCert=$true
-                } catch { $record.error='certificate_parse_failed' }
+                } catch {
+                    $resource=Get-HygieneResourceFailure $_.Exception
+                    if ($resource) { $resourceFailure=$resource; $record.error=$resource }
+                    else { $record.error='certificate_parse_failed' }
+                }
                 finally { if ($null -ne $cert) { $cert.Dispose() } }
             }
         }
@@ -923,10 +1029,14 @@ function ConvertFrom-HygieneMaterial {
             }
         } elseif (-not $private -and -not $parsedCert) { $record.error='unsupported_pem_material' }
     } catch {
-        $record.error = if ($record.error -eq 'key_association_mismatch') { 'key_association_mismatch' }
+        $resource=Get-HygieneResourceFailure $_.Exception
+        if ($resource) { $resourceFailure=$resource }
+        $record.error = if ($resourceFailure) { $resourceFailure }
+            elseif ($record.error -eq 'key_association_mismatch') { 'key_association_mismatch' }
             elseif ($_.Exception.Message -eq 'pfx_bounded_import_unavailable') { 'pfx_bounded_import_unavailable' }
             elseif ($container) { 'container_protected_or_invalid' } else { 'material_parse_failed' }
     }
+    if ($resourceFailure) { $record.error=$resourceFailure }
     if ($private) {
         $record.private_key=$true
         $record.encrypted = if ($unencrypted) { $false } elseif ($unknownKey) { $null } else { $true }
@@ -1084,10 +1194,12 @@ function Add-HygieneCollectedRecord {
             $Record.private_key -eq $true -and $Record.encrypted -eq $true
         $container=$previous.kind -in @('container_private','container_unknown') -or
             $Record.kind -in @('container_private','container_unknown')
+        $passwordlessContainer=($previous.kind -eq 'container_private' -and $previous.private_key -eq $true -and $previous.encrypted -eq $false) -or
+            ($Record.kind -eq 'container_private' -and $Record.private_key -eq $true -and $Record.encrypted -eq $false)
         $previous.private_key=if ($wasPrivate) { $true } elseif ($allPublic -and -not $changed) { $false } else { $null }
         $previous.encrypted=if ($plain) { $false } elseif ($allProtected -and -not $changed) { $true }
             elseif ($allPublic -and -not $changed) { $false } else { $null }
-        $previous.kind=if ($wasPrivate -and $container) { 'container_private' }
+        $previous.kind=if ($wasPrivate -and $passwordlessContainer) { 'container_private' }
             elseif ($wasPrivate -and $previous.encrypted -eq $true) { 'encrypted_private_key' }
             elseif ($wasPrivate) { 'private_key' } elseif ($container) { 'container_unknown' }
             elseif ($allPublic -and -not $changed) { 'public_certificate' } else { 'unparsed_certificate' }
@@ -1104,6 +1216,10 @@ function Add-HygieneCollectedRecord {
             $previous.sha256=$null; $previous.error='file_changed_between_sources'
             Add-HygieneError $Report 'file_changed_between_sources' $previous.path
         } elseif ($null -ne $Record.error -and $null -eq $previous.error) { $previous.error=$Record.error }
+        if ($wasPrivate -and $null -eq $previous.encrypted -and $null -eq $previous.error) {
+            $previous.error='private_key_inspection_incomplete'
+            Add-HygieneError $Report 'private_key_inspection_incomplete' $previous.path
+        }
         $keys=@(@($previous.key_fingerprints)+@($Record.key_fingerprints) | Select-Object -Unique)
         if ($keys.Count -gt 128) {
             $keys=@($keys | Select-Object -First 128)

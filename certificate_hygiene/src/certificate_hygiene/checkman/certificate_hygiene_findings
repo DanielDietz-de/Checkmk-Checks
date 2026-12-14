@@ -17,15 +17,26 @@ description:
  checks, normally WARN at 30 days and CRIT at 7 days or when invalid.
  Expired certificates never make their corresponding keys safe.
 
- Protected host configuration can declare exact file use. Checkmk rules can
- approve one absolute path plus whole-file SHA-256, owner, reason and an expiry
- date. Optional flags permit this CA role or duplicate copy. No exception
- suppresses file exposure, unsafe writes, scan gaps or certificate validity.
+ Protected host configuration can declare exact file use. Agent Bakery and
+ central Checkmk rules support targeted approved_files: absolute file path,
+ whole-file SHA-256, selected finding_codes, owner, reason and expiry date.
+ Only selected codes are accepted. File content changes, other paths and
+ other codes remain active. Accepted findings retain their original severity,
+ source, owner, reason and inclusive UTC expiry in details and a separate metric.
+ Legacy central approvals without finding_codes keep limited assignment and
+ optional CA/duplicate semantics. Host approval/severity boolean flags are ignored.
+
+ A fully hashed false positive may explicitly accept its own stable content
+ assessment and permission uncertainty. Raw metadata remains present; this
+ does not establish successful parsing. Unknown failures, traversal gaps,
+ timeouts, resource bounds, missing data and stale reports cannot be accepted.
+ Baked declarations apply after deployment and a fresh asynchronous report;
+ removing a Bakery rule does not retroactively edit an agent cache.
 
  Missing/invalid reports are UNKNOWN. Incomplete or stale coverage is UNKNOWN
  unless known critical findings remain, in which case security stays CRIT.
  Output is bounded and escaped, and contains only metadata, never key contents.
- Metrics count critical/warning findings, sensitive candidate files and each
+ Metrics count active critical/warning and accepted findings, sensitive candidate files and each
  material class: certificate-only, accessible without a supplied password,
  encrypted key, private key with unknown protection and unresolved candidate.
  Certificate-only means no private key identified in this file; it does not

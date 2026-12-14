@@ -87,6 +87,14 @@ class SiteRuntimeTests(unittest.TestCase):
                 with configuration.open("x", encoding="utf-8") as handle:
                     handle.write("all_hosts += [" + repr(hostname) + "]\n")
                     handle.write("ipaddresses.update({" + repr(hostname) + ": '127.0.0.1'})\n")
+                    # Bare legacy all_hosts entries do not imply the TCP aux tag.
+                    # Both supported versions require tcp=tcp to build an agent source.
+                    tags = {
+                        "agent": "cmk-agent", "tcp": "tcp", "checkmk-agent": "checkmk-agent",
+                        "snmp_ds": "no-snmp", "piggyback": "no-piggyback",
+                        "address_family": "ip-v4-only", "site": SITE.name,
+                    }
+                    handle.write("host_tags.update(" + repr({hostname: tags}) + ")\n")
                 empty = {
                     "schema_version": 1, "collector_version": "1.1.0", "platform": "linux",
                     "observed_at": time.time(), "files": [],
@@ -105,19 +113,28 @@ class SiteRuntimeTests(unittest.TestCase):
                         # Exercise the documented operator discovery mode. Debug mode
                         # additionally validates unrelated legacy SNMP trees from all
                         # repository packages before the selected checks can run.
-                        completed = subprocess.run(
-                            [str(SITE / "bin/cmk"), "--cache", "--no-tcp", "-I",
-                             "--detect-plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
-                            capture_output=True, text=True, timeout=90, check=False,
-                        )
-                        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-                        discovered = ast.literal_eval(autochecks.read_text(encoding="utf-8"))
+                        try:
+                            completed = subprocess.run(
+                                [str(SITE / "bin/cmk"), "-v", "--cache", "--no-tcp", "-I",
+                                 "--detect-plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
+                                capture_output=True, text=True, timeout=90, check=False,
+                            )
+                        except subprocess.TimeoutExpired as exc:
+                            self.fail("Discovery timed out; stdout=%r stderr=%r" % (exc.stdout, exc.stderr))
+                        diagnostic = "Discovery stdout:\n" + completed.stdout + "\nDiscovery stderr:\n" + completed.stderr
+                        self.assertEqual(completed.returncode, 0, diagnostic)
+                        try:
+                            discovered = ast.literal_eval(autochecks.read_text(encoding="utf-8"))
+                        except (OSError, SyntaxError, ValueError) as exc:
+                            self.fail("Cannot read discovery result (%s).\n%s" % (type(exc).__name__, diagnostic))
+                        self.assertIsInstance(discovered, list, diagnostic)
+                        self.assertTrue(all(isinstance(item, dict) for item in discovered), diagnostic)
                         self.assertEqual(
-                            {item["check_plugin_name"] for item in discovered},
-                            {"certificate_hygiene_scan", "certificate_hygiene_findings"},
+                            {item.get("check_plugin_name") for item in discovered},
+                            {"certificate_hygiene_scan", "certificate_hygiene_findings"}, diagnostic,
                         )
-                        self.assertEqual(len(discovered), 2)
-                        self.assertTrue(all(item["item"] is None for item in discovered))
+                        self.assertEqual(len(discovered), 2, diagnostic)
+                        self.assertTrue(all("item" in item and item["item"] is None for item in discovered), diagnostic)
             finally:
                 for path in (configuration, cached, autochecks):
                     path.unlink(missing_ok=True)
@@ -158,6 +175,29 @@ class SiteRuntimeTests(unittest.TestCase):
             self.assertFalse(by_name["export.pfx"]["encrypted"])
             self.assertFalse(by_name["orphan.key"]["is_ca_key"])
             self.assertEqual(state_of(check.check_certificate_hygiene_scan, section), State.OK)
+            self.assertEqual(state_of(check.check_certificate_hygiene_findings, section), State.CRIT)
+            # Transport protected-config acceptances through the actual executable,
+            # parser and native Checkmk Result API; never delete private records.
+            config = json.loads(configuration.read_text(encoding="utf-8"))
+            config["approved_files"] = [{
+                "path": item["path"], "sha256": item["sha256"],
+                "owner": "CI service team", "reason": "Temporary generated validation material",
+                "expires": time.strftime("%Y-%m-%d", time.gmtime(time.time() + 2 * 86400)),
+                "finding_codes": [
+                    "unassigned_private_key" if item["kind"] == "private_key" else "unapproved_key_container",
+                    "duplicate_key_material",
+                ],
+            } for item in section["files"] if item["private_key"] is True]
+            self.assertEqual(len(config["approved_files"]), 2)
+            configuration.write_text(json.dumps(config), encoding="utf-8")
+            accepted = collect(configuration)
+            self.assertEqual(len(accepted["files"]), len(section["files"]))
+            self.assertEqual(len(accepted["approved_files"]), 2)
+            self.assertEqual(state_of(check.check_certificate_hygiene_findings, accepted), State.OK)
+            # A harmless content change still invalidates the exact-file approval.
+            with key.open("ab") as handle:
+                handle.write(b"\n")
+            section = collect(configuration)
             self.assertEqual(state_of(check.check_certificate_hygiene_findings, section), State.CRIT)
             section["observed_at"] = time.time() - 2 * 86400
             self.assertEqual(state_of(check.check_certificate_hygiene_scan, section), State.CRIT)

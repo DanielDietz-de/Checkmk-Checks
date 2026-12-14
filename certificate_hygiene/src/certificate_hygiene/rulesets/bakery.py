@@ -1,7 +1,7 @@
 """Configure host-scoped Bakery deployment of certificate file hygiene collectors.
 
-This public Rulesets API v1 form describes collection scope and resource budgets,
-not Checkmk finding approvals. Optional fields preserve the selected resource
+This public Rulesets API v1 form describes collection scope, resource budgets and
+exact-file operator approvals. Optional fields preserve the selected resource
 profile. The Bakery validates complete rules before creating protected JSON and
 asynchronous agent artifacts; malformed saved values never expand the scan.
 """
@@ -9,6 +9,7 @@ asynchronous agent artifacts; malformed saved values never expand the scan.
 from cmk.rulesets.v1 import Help, Title
 from cmk.rulesets.v1.form_specs import (
     BooleanChoice, DefaultValue, DictElement, Dictionary, Integer, List,
+    MultipleChoice, MultipleChoiceElement,
     SingleChoice, SingleChoiceElement, String,
 )
 from cmk.rulesets.v1.form_specs.validators import LengthInRange, NumberInRange
@@ -63,6 +64,68 @@ def _known_usage(path_length: int) -> List:
     )
 
 
+_FINDING_CHOICES = (
+    ("key_exposure", "Sensitive file readable by an untrusted identity"),
+    ("file_replaceable", "File or parent directory permits replacement"),
+    ("permissions_unknown", "Permission assessment incomplete"),
+    ("inspection_failed", "Candidate inspection incomplete"),
+    ("unassigned_private_key", "Unassigned private key without password protection"),
+    ("private_key_protection_unknown", "Unassigned private key with unknown protection"),
+    ("unassigned_encrypted_key", "Unassigned encrypted private key"),
+    ("unapproved_key_container", "Private-key container opens without a supplied password"),
+    ("container_unknown", "Container contents or protection unknown"),
+    ("unparsed_candidate", "Certificate-like candidate not identified reliably"),
+    ("unassigned_public_certificate", "Unassigned public certificate"),
+    ("ca_private_key", "CA private key"),
+    ("weak_certificate_crypto", "Legacy certificate key or signature parameters"),
+    ("certificate_not_yet_valid", "Declared certificate not yet valid"),
+    ("certificate_expired", "Declared certificate expired"),
+    ("certificate_expiry", "Declared certificate near expiry"),
+    ("duplicate_key_material", "Duplicate key or file material"),
+)
+
+
+def _approved_files(path_length: int) -> List:
+    """Require content-bound, expiring acceptance of explicitly selected findings."""
+    return List(
+        title=Title("Accepted findings for exact files"),
+        help_text=Help(
+            "Use narrow host conditions. Each entry accepts only the selected finding codes "
+            "for one exact path and whole-file SHA-256 until the end of the given UTC date. "
+            "Changed content, other paths and unselected findings remain reportable. "
+            "The collector retains every raw observation and forwards these operator approvals "
+            "from its protected configuration for central evaluation and audit. Scan limits, "
+            "missing reports and expired approvals cannot be accepted here."
+        ),
+        element_template=Dictionary(elements={
+            "path": DictElement(required=True, parameter_form=String(
+                title=Title("Exact absolute file path"),
+                help_text=Help("Copy the reported path including case. No wildcards or directory entries."),
+                custom_validate=(LengthInRange(min_value=1, max_value=path_length),),
+            )),
+            "sha256": DictElement(required=True, parameter_form=String(
+                title=Title("SHA-256 of the entire file"),
+                help_text=Help("64 hexadecimal characters. Replacing the content invalidates this approval."),
+                custom_validate=(LengthInRange(min_value=64, max_value=64),),
+            )),
+            "owner": DictElement(required=True, parameter_form=_string("Responsible owner or team", 512)),
+            "reason": DictElement(required=True, parameter_form=_string("Reason for accepting these findings", 512)),
+            "expires": DictElement(required=True, parameter_form=String(
+                title=Title("Expiry date (YYYY-MM-DD)"),
+                help_text=Help("Valid through the end of this UTC date; expired approvals remain visible."),
+                custom_validate=(LengthInRange(min_value=10, max_value=10),),
+            )),
+            "finding_codes": DictElement(required=True, parameter_form=MultipleChoice(
+                title=Title("Accepted finding codes"),
+                elements=tuple(MultipleChoiceElement(name=code, title=Title(title + " [" + code + "]"))
+                               for code, title in _FINDING_CHOICES),
+                custom_validate=(LengthInRange(min_value=1, max_value=len(_FINDING_CHOICES)),),
+            )),
+        }),
+        custom_validate=(LengthInRange(max_value=1000),),
+    )
+
+
 def _platform_form(platform: str) -> Dictionary:
     """Build only the path and parser settings accepted by the selected collector."""
     linux = platform == "linux"
@@ -75,6 +138,7 @@ def _platform_form(platform: str) -> Dictionary:
             "Excluded paths", path_length, 256 if linux else 128,
         )),
         "known_used_files": DictElement(parameter_form=_known_usage(path_length)),
+        "approved_files": DictElement(parameter_form=_approved_files(path_length)),
         "max_file_size": DictElement(parameter_form=_integer(
             "Maximum candidate file size in bytes", 2097152, 1024,
             8388608 if linux else 2097152,
@@ -150,8 +214,9 @@ def _form() -> Dictionary:
             "Deploy local read-only Linux and Windows collectors with generated protected JSON. "
             "Install the required Python/OpenSSL or PowerShell runtime separately. Services are "
             "discovered from the agent section; configure Checkmk periodic service discovery "
-            "and activation separately. File approvals belong to the Certificate file hygiene "
-            "service parameter rule, not this deployment rule."
+            "and activation separately. Configure precise, expiring finding approvals below for "
+            "Linux or Windows, or in the Certificate file hygiene service parameter rule. "
+            "Acceptances are centrally evaluated and do not remove raw file observations."
         ),
         elements={
             "enabled": DictElement(required=True, parameter_form=BooleanChoice(

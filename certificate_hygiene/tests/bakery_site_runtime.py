@@ -90,5 +90,29 @@ class BakerySiteRuntimeTests(unittest.TestCase):
         self.assertEqual(collector.validate_config(config), config)
 
 
+    def test_native_bakery_exact_file_acceptance_form_and_payload(self):
+        from cmk.rulesets.v1.form_specs import MultipleChoice
+        rules = importlib.import_module("cmk_addons.plugins.certificate_hygiene.rulesets.bakery")
+        for platform, path in (("linux", "/srv/tls/service.pfx"),
+                               ("windows", r"C:\Data\TLS\Service.pfx")):
+            with self.subTest(platform=platform):
+                field = rules._platform_form(platform).elements["approved_files"].parameter_form
+                choices = field.element_template.elements["finding_codes"].parameter_form
+                self.assertIsInstance(choices, MultipleChoice)
+                self.assertEqual({item.name for item in choices.elements}, self.bakery._FINDING_CODES)
+                entry = {
+                    "path": path, "sha256": "a" * 64, "owner": "Platform team",
+                    "reason": "Approved service copy", "expires": "2099-12-31",
+                    "finding_codes": ["unapproved_key_container", "duplicate_key_material"],
+                }
+                artifacts = list(self.bakery.get_certificate_hygiene_files({
+                    "cmk-match-type": "dict", platform: {"approved_files": [entry]},
+                }))
+                base_os = self.api.OS.LINUX if platform == "linux" else self.api.OS.WINDOWS
+                artifact = next(item for item in artifacts
+                                if isinstance(item, self.api.PluginConfig) and item.base_os == base_os)
+                self.assertEqual(json.loads("\n".join(artifact.lines))["approved_files"], [entry])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

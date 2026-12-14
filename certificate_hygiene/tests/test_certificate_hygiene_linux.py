@@ -637,6 +637,13 @@ def protected_material(material, tmp_path_factory):
         for name, password in (("ssh-protected", "synthetic-test"), ("ssh-plain", "")):
             subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", password,
                             "-f", str(directory / name)], check=True, capture_output=True, timeout=30)
+        for cipher in ("aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"):
+            output = directory / ("ssh-" + cipher.split("@")[0])
+            operation = subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519",
+                                       "-N", "synthetic-test", "-Z", cipher, "-f", str(output)],
+                                      check=False, capture_output=True, timeout=30)
+            if operation.returncode and output.exists():
+                output.unlink()
     return directory
 
 
@@ -958,7 +965,7 @@ def test_merge_keeps_plaintext_accessibility_and_encrypted_snapshot_exposure(age
     assert merged["private_key"] is True and merged["encrypted"] is False
     assert merged["permissions"] == "exposed" and merged["writable"]
     assert merged["sha256"] is None and merged["error"]
-    findings = server._findings({"files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
+    findings = server._findings({"platform": "linux", "files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
     critical = {item["code"] for item in findings if item["state"] == 2}
     assert {"unassigned_private_key", "key_exposure", "file_replaceable"} <= critical
 
@@ -1001,5 +1008,161 @@ def test_merge_retains_separate_ca_certificate_and_private_key_association(agent
     assert merged["private_key"] is True and merged["is_ca_key"] is True
     assert merged["certificates"][0]["key_fingerprint"] in merged["key_fingerprints"]
     assert merged["sha256"] is None
-    findings = server._findings({"files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
+    findings = server._findings({"platform": "linux", "files": [server._file(merged)]}, server._policy({}, time.time()), time.time())
     assert any(item["code"] == "ca_private_key" and item["state"] == 2 for item in findings)
+
+
+def _finding_approval(path="/srv/example/server.key", **overrides):
+    """Build non-secret approval metadata with explicit finding-level scope."""
+    entry = {"path": path, "sha256": "a" * 64, "owner": "Operations",
+             "reason": "Documented test acceptance", "expires": "2028-02-29",
+             "finding_codes": ["unassigned_private_key"]}
+    entry.update(overrides)
+    return entry
+
+
+def test_scoped_approval_is_transported_without_filtering_evidence(agent, material, tmp_path):
+    data = (material / "leaf.key").read_bytes()
+    path = write(tmp_path, "reviewed.key", data, mode=0o644)
+    approval = _finding_approval(str(path), sha256=agent.hashlib.sha256(data).hexdigest().upper(),
+                                 expires="2000-01-01",
+                                 finding_codes=["unassigned_private_key", "key_exposure"])
+    baseline = collect(agent, tmp_path)
+    report = collect(agent, tmp_path, approved_files=[approval])
+    assert report["files"] == baseline["files"]
+    assert report["files"][0]["private_key"] is True
+    assert report["files"][0]["permissions"] == "exposed"
+    transported = report["approved_files"][0]
+    assert transported["sha256"] == approval["sha256"].lower()
+    assert transported["expires"] == "2000-01-01"
+    assert transported["finding_codes"] == ["key_exposure", "unassigned_private_key"]
+    assert json.loads(agent.encode_report(report))["approved_files"] == report["approved_files"]
+
+
+@pytest.mark.parametrize("override", [
+    {"path": "relative.key"}, {"path": "/srv/*.key"}, {"path": "/srv/x?.key"},
+    {"path": "/srv/[x].key"}, {"path": "/srv/../server.key"}, {"path": "/"},
+    {"path": "/srv/key/"}, {"path": "/srv//key"}, {"path": "/srv/./key"},
+    {"sha256": "a" * 63}, {"sha256": "g" * 64}, {"sha256": 123},
+    {"owner": " "}, {"owner": "x\nowner"}, {"owner": "x" * 513},
+    {"reason": ""}, {"reason": None}, {"reason": "reason\x7f"},
+    {"expires": "2027-02-29"}, {"expires": "2028-2-29"}, {"expires": "0000-01-01"},
+    {"expires": "2028-01-01T00:00:00Z"}, {"finding_codes": []},
+    {"finding_codes": "key_exposure"}, {"finding_codes": ["key_exposure", "key_exposure"]},
+    {"finding_codes": ["scan_incomplete"]}, {"finding_codes": [1]},
+    {"finding_codes": [{}]}, {"allow_ca_key": True}, {"unexpected": False},
+])
+def test_invalid_finding_approvals_fail_configuration(agent, override):
+    with pytest.raises(agent.ScanError):
+        agent.validate_config({"approved_files": [_finding_approval(**override)]})
+
+
+@pytest.mark.parametrize("field", ["path", "sha256", "owner", "reason", "expires", "finding_codes"])
+def test_finding_approval_requires_all_explicit_fields(agent, field):
+    entry = _finding_approval()
+    entry.pop(field)
+    with pytest.raises(agent.ScanError):
+        agent.validate_config({"approved_files": [entry]})
+
+
+def test_duplicate_normalized_approval_hash_rejected_but_separate_copies_allowed(agent):
+    first = _finding_approval()
+    duplicate = _finding_approval(sha256="A" * 64)
+    with pytest.raises(agent.ScanError, match="duplicate_file_approval"):
+        agent.validate_config({"approved_files": [first, duplicate]})
+    second = _finding_approval(path="/srv/example/copy.key")
+    assert len(agent.validate_config({"approved_files": [first, second]})["approved_files"]) == 2
+
+
+def test_approval_counts_and_total_configuration_remain_bounded(agent):
+    with pytest.raises(agent.ScanError, match="invalid_approved_files"):
+        agent.validate_config({"approved_files": [_finding_approval()] * 1001})
+    entries = [_finding_approval(path="/srv/example/key-" + str(index), reason="x" * 512)
+               for index in range(100)]
+    with pytest.raises(agent.ScanError, match="config_too_large"):
+        agent.validate_config({"approved_files": entries})
+
+
+def test_report_bound_discards_approvals_before_private_file_evidence(agent, material, tmp_path, monkeypatch):
+    path = write(tmp_path, "retained.key", (material / "leaf.key").read_bytes())
+    report = collect(agent, tmp_path, approved_files=[_finding_approval(str(path), reason="x" * 512)])
+    without = dict(report, approved_files=[])
+    bound = len(json.dumps(without, ensure_ascii=True, separators=(",", ":")).encode("ascii")) + 200
+    assert len(json.dumps(report, ensure_ascii=True, separators=(",", ":")).encode("ascii")) > bound
+    monkeypatch.setattr(agent, "MAX_REPORT", bound)
+    encoded = agent.encode_report(report)
+    result = json.loads(encoded)
+    assert len(encoded.encode("ascii")) <= bound
+    assert result["approved_files"] == []
+    assert len(result["files"]) == 1 and result["files"][0]["private_key"] is True
+    assert result["scan"]["complete"] is False and result["scan"]["limit_reached"]
+    assert result["scan"]["errors"][0]["code"] == "report_size_limit"
+
+
+@pytest.mark.parametrize("cipher", ["aes128-gcm", "aes256-gcm", "chacha20-poly1305"])
+def test_openssh_authenticated_cipher_tags_are_validated(agent, protected_material, tmp_path, cipher):
+    fixture = protected_material / ("ssh-" + cipher)
+    if not fixture.exists():
+        pytest.skip("Local ssh-keygen does not support requested authenticated cipher")
+    material = fixture.read_bytes()
+    payload = agent.pem_payload(material, "OPENSSH PRIVATE KEY")
+    assert agent.openssh_key_encryption(payload) is True
+    assert agent.openssh_key_encryption(payload[:-1]) is None
+    assert agent.openssh_key_encryption(payload[:-16]) is None
+    assert agent.openssh_key_encryption(payload + b"x") is None
+    write(tmp_path, "authenticated.key", material)
+    report = collect(agent, tmp_path)
+    item = record(report, "authenticated.key")
+    assert item["kind"] == "encrypted_private_key" and item["encrypted"] is True
+    assert item["error"] is None
+
+
+def test_plain_openssh_payload_rejects_an_unexpected_authentication_tag(agent, protected_material):
+    fixture = protected_material / "ssh-plain"
+    if not fixture.exists():
+        pytest.skip("ssh-keygen unavailable")
+    payload = agent.pem_payload(fixture.read_bytes(), "OPENSSH PRIVATE KEY")
+    assert agent.openssh_key_encryption(payload) is False
+    assert agent.openssh_key_encryption(payload + b"x" * 16) is None
+
+
+@pytest.mark.parametrize("code", ["der_element_bound", "certificate_limit", "openssl_output_bound", "openssl_timeout"])
+def test_certificate_metadata_limits_remain_explicit_coverage_errors(agent, monkeypatch, code):
+    collector = agent.Collector({})
+    monkeypatch.setattr(collector, "command", lambda _arguments, _data: (0, b"synthetic-public-metadata", b""))
+
+    def bounded(_data):
+        raise agent.ScanError(code)
+
+    monkeypatch.setattr(agent, "certificate_metadata", bounded)
+    with pytest.raises(agent.ScanError, match=code):
+        collector.certificate(b"synthetic-public-input", "DER")
+
+
+def test_normal_invalid_certificate_format_is_still_nonmatching(agent, monkeypatch):
+    collector = agent.Collector({})
+    monkeypatch.setattr(collector, "command", lambda _arguments, _data: (0, b"synthetic-public-metadata", b""))
+
+    def invalid(_data):
+        raise agent.ScanError("invalid_der")
+
+    monkeypatch.setattr(agent, "certificate_metadata", invalid)
+    assert collector.certificate(b"synthetic-public-input", "DER") is None
+
+
+def test_merge_unknown_container_and_encrypted_key_keeps_valid_unknown_protection(agent, material, tmp_path, server):
+    collector = agent.Collector({"roots": [str(tmp_path)]})
+    path = str(tmp_path / "changed-container.p12")
+    unknown = collector.record(path, False)
+    unknown.update(kind="container_unknown", error="protected_or_invalid", sha256="a" * 64,
+                   discovery_sources=["index"], permissions="restricted")
+    encrypted = _observed_record(agent, collector, path, (material / "encrypted.pem").read_bytes(),
+                                 "filesystem", "b" * 64)
+    collector.add_file(unknown)
+    collector.add_file(encrypted)
+    merged = collector.report["files"][0]
+    assert merged["kind"] == "private_key" and merged["private_key"] is True
+    assert merged["encrypted"] is None and merged["sha256"] is None
+    assert merged["error"] == "file_changed_between_sources"
+    assert merged["discovery_sources"] == ["filesystem", "index"]
+    server._file(merged)

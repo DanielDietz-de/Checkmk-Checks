@@ -9,9 +9,10 @@ service. Only the supported public Checkmk agent-based v2 API is used.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import math
+import ntpath
 import re
 import time
 import unicodedata
@@ -20,6 +21,30 @@ from cmk.agent_based.v2 import AgentSection, CheckPlugin, Metric, Result, Servic
 
 MAX_SECTION = 4 * 1024 * 1024
 MAX_FILES = 5000
+_NO_HOST_APPROVALS = object()
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+# Only stable file-content assessments may explain an accepted coverage gap.
+# Generic catch-all errors, timeouts, parser bounds and traversal failures stay
+# unresolved even if their visible inspection_failed finding was accepted.
+FILE_ASSESSMENT_ERRORS = {
+    "private_key_format_unparsed", "private_key_spki_unavailable", "private_key_header_unparsed",
+    "pem_format_unparsed", "protected_or_invalid", "container_not_inspected",
+    "ec_curve_unresolved", "multiple_private_keys_uninspected",
+    "format_unparsed", "malformed_pem", "container_certificates_unparsed",
+    "unsupported_or_invalid_material", "unsupported_pem_material",
+    "private_key_block_incomplete", "private_key_parse_failed",
+    "pfx_bag_inventory_unverified", "pfx_bounded_import_unavailable",
+    "pfx_private_key_identity_unresolved", "key_association_mismatch",
+    "material_parse_failed", "container_protected_or_invalid",
+}
+FINDING_CODES = {
+    "key_exposure", "file_replaceable", "permissions_unknown", "inspection_failed",
+    "unassigned_private_key", "private_key_protection_unknown", "unassigned_encrypted_key",
+    "unapproved_key_container", "container_unknown", "unparsed_candidate",
+    "unassigned_public_certificate", "ca_private_key", "weak_certificate_crypto",
+    "certificate_not_yet_valid", "certificate_expired", "certificate_expiry",
+    "duplicate_key_material",
+}
 KINDS = {
     "public_certificate", "private_key", "encrypted_private_key",
     "container_private", "container_unknown", "unparsed_certificate",
@@ -124,7 +149,7 @@ def _certificate(raw):
 
 
 def _file(raw):
-    """Normalize a candidate without accepting severity or approval from the agent."""
+    """Normalize observed file facts; per-file approval and severity flags are ignored."""
     value = _mapping(raw, "file")
     kind = value.get("kind")
     if kind not in KINDS:
@@ -264,6 +289,9 @@ def _payload(raw):
         "observed_at": _number(value.get("observed_at"), "observation time"),
         "scan": clean,
         "files": files,
+        # Validate declarations with the policy, not the file parser: malformed
+        # approvals must not erase already proven critical file evidence.
+        "approved_files": value.get("approved_files", []),
     }
 
 
@@ -292,8 +320,35 @@ def _display(value, limit=500):
     return "".join(output)
 
 
-def _policy(raw, now):
-    """Validate rules and exact expiring approvals, failing closed on invalid policy."""
+def _approval_path_key(path, platform):
+    """Fold only Windows ASCII case; distinct Unicode file names must stay distinct."""
+    return ntpath.normpath(path).translate(_ASCII_LOWER) if platform == "windows" else path
+
+
+def _scoped_approval_path(path, platform):
+    """Require a literal absolute file path for a targeted finding acceptance."""
+    if (any(ord(char) < 32 or ord(char) == 127 for char in path)
+            or any(char in path for char in "*?[]") or path.endswith(("/", "\\"))):
+        raise ValueError("Invalid approval path")
+    if platform == "windows":
+        if (not re.match(r"^[A-Za-z]:[\\/]", path) or ":" in path[2:]
+                or any(char in path for char in '<>"|')
+                or any(part in {".", ".."} for part in re.split(r"[\\/]", path[3:]))):
+            raise ValueError("Invalid approval path")
+    elif (not path.startswith("/") or path.startswith("//")
+          or any(part in {"", ".", ".."} for part in path[1:].split("/"))):
+        raise ValueError("Invalid approval path")
+    return _approval_path_key(path, platform)
+
+
+def _policy(raw, now, host_approvals=_NO_HOST_APPROVALS, platform="linux"):
+    """Validate central and protected host declarations using one approval model.
+
+    Legacy central approvals retain their limited assignment semantics. Targeted
+    approvals select exact finding codes; neither source can supply a severity
+    or approve scan-wide failures. Local administrative configuration is trusted
+    like other agent facts, not claimed to be cryptographic attestation.
+    """
     raw = _mapping(raw, "parameters")
     result = dict(DEFAULT_PARAMETERS)
     result.update(raw)
@@ -309,31 +364,108 @@ def _policy(raw, now):
         raise ValueError("Invalid expiry thresholds")
     _boolean(result["warn_unassigned_public"], "public certificate policy")
     approved = {}
+    scoped = {}
     expired = []
-    for raw_entry in _list(result["approved_files"], "approvals", 1000):
-        entry = _mapping(raw_entry, "approval")
-        path = _string(entry.get("path"), "approval path", empty=False)
-        if not (path.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", path)):
-            raise ValueError("Approval path must be absolute")
-        digest = _fingerprint(entry.get("sha256"))
-        for key in ("owner", "reason"):
-            _string(entry.get(key), "approval " + key, 512, empty=False)
-        expires = _string(entry.get("expires"), "approval expiry", 10, empty=False)
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
-            raise ValueError("Invalid approval expiry")
-        until = (datetime.strptime(expires, "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)).timestamp()
-        for key in ("allow_ca_key", "allow_duplicate"):
-            _boolean(entry.get(key, False), key)
-        identity = (path, digest)
-        if identity in approved:
-            raise ValueError("Duplicate approval")
-        normalized = {**entry, "sha256": digest, "until": until}
-        approved[identity] = normalized
-        if until <= now:
-            expired.append(path)
-    result["approvals"] = {key: value for key, value in approved.items() if value["until"] > now}
-    result["expired_approvals"] = expired
+    required = {"path", "sha256", "owner", "reason", "expires", "finding_codes"}
+    for source, entries in (
+        ("check rule", result["approved_files"]),
+        ("Bakery/host configuration", [] if host_approvals is _NO_HOST_APPROVALS else host_approvals),
+    ):
+        seen = set()
+        for raw_entry in _list(entries, "approvals", 1000):
+            entry = _mapping(raw_entry, "approval")
+            targeted = "finding_codes" in entry
+            if source != "check rule" and not targeted:
+                raise ValueError("Host approval must select finding codes")
+            if targeted:
+                permitted = required | ({"allow_ca_key", "allow_duplicate"} if source == "check rule" else set())
+                if not required <= set(entry) or set(entry) - permitted:
+                    raise ValueError("Invalid targeted approval fields")
+            else:
+                legacy_required = required - {"finding_codes"}
+                if (not legacy_required <= set(entry)
+                        or set(entry) - (legacy_required | {"allow_ca_key", "allow_duplicate"})):
+                    raise ValueError("Invalid legacy approval fields")
+            path = _string(entry.get("path"), "approval path", empty=False)
+            if not (path.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", path)):
+                raise ValueError("Approval path must be absolute")
+            path_key = _scoped_approval_path(path, platform) if targeted else path
+            digest = _fingerprint(entry.get("sha256"))
+            for key in ("owner", "reason"):
+                text = _string(entry.get(key), "approval " + key, 512, empty=False)
+                if not text.strip() or any(ord(char) < 32 or ord(char) == 127 for char in text):
+                    raise ValueError("Invalid approval " + key)
+            expires = _string(entry.get("expires"), "approval expiry", 10, empty=False)
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
+                raise ValueError("Invalid approval expiry")
+            until = datetime.strptime(expires, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() + 86400
+            for key in ("allow_ca_key", "allow_duplicate"):
+                _boolean(entry.get(key, False), key)
+            identity = (path_key, digest)
+            if identity in seen:
+                raise ValueError("Duplicate approval")
+            seen.add(identity)
+            codes = []
+            if targeted:
+                codes = _list(entry["finding_codes"], "finding codes", len(FINDING_CODES))
+                if (not codes or any(not isinstance(code, str) or code not in FINDING_CODES for code in codes)
+                        or len(set(codes)) != len(codes)):
+                    raise ValueError("Invalid finding codes")
+            normalized = {**entry, "sha256": digest, "until": until, "source": source}
+            if until <= now:
+                expired.append(path)
+            elif targeted:
+                for code in codes:
+                    # Equivalent declarations from the two sources count once.
+                    # Prefer central accountability text when both match.
+                    scoped.setdefault((*identity, code), normalized)
+            else:
+                approved[identity] = normalized
+    result["approvals"] = approved
+    result["finding_approvals"] = scoped
+    result["expired_approvals"] = list(dict.fromkeys(expired))
     return result
+
+
+def _finding_approval(record, code, policy, platform):
+    """Accept only a current whole-file identity and the explicitly selected code."""
+    if not record["sha256"]:
+        return None
+    return policy["finding_approvals"].get(
+        (_approval_path_key(record["path"], platform), record["sha256"], code))
+
+
+def _accepted_file_health(section, policy):
+    """Account for exact accepted file assessments without masking traversal gaps.
+
+    A fully hashed false positive may accept its own parser/permission finding.
+    Unreadable/changed files have no valid digest. Global errors, missing error
+    records, deadlines and limits are never inferred to be accepted.
+    """
+    platform = section["platform"]
+    by_path = {_approval_path_key(record["path"], platform): record for record in section["files"]}
+    accepted = set()
+    unresolved = False
+    for record in section["files"]:
+        for active, code in ((bool(record["error"]), "inspection_failed"),
+                             (record["permissions"] == "unknown", "permissions_unknown")):
+            if active:
+                if ((code != "inspection_failed" or record["error"] in FILE_ASSESSMENT_ERRORS)
+                        and _finding_approval(record, code, policy, platform)):
+                    accepted.add((record["path"], code))
+                else:
+                    unresolved = True
+    ignored_errors = 0
+    for error in section["scan"]["errors"]:
+        record = by_path.get(_approval_path_key(error["path"], platform))
+        if record is None or not record["sha256"]:
+            continue
+        if error["code"] == record["error"] and (record["path"], "inspection_failed") in accepted:
+            ignored_errors += 1
+        elif error["code"] in {"acl_unavailable", "parent_acl_unavailable"} and (
+                record["path"], "permissions_unknown") in accepted:
+            ignored_errors += 1
+    return accepted, ignored_errors, unresolved
 
 
 def _coverage(section, policy, now):
@@ -346,15 +478,21 @@ def _coverage(section, policy, now):
         reasons.append("report is stale or its timestamp is in the future")
     if not scan["roots"]:
         reasons.append("no scan roots")
-    if not scan["complete"]:
+    accepted, ignored_errors, unresolved = _accepted_file_health(section, policy)
+    only_accepted_file_errors = (
+        ignored_errors > 0 and ignored_errors == scan["error_count"] == len(scan["errors"])
+        and not scan["limit_reached"] and not unresolved
+    )
+    if not scan["complete"] and not only_accepted_file_errors:
         reasons.append("collector marked the scan incomplete")
     if scan["limit_reached"]:
         reasons.append("scan resource limit reached")
-    if scan["error_count"]:
-        reasons.append("%d scan errors" % scan["error_count"])
+    remaining_errors = scan["error_count"] - ignored_errors
+    if remaining_errors:
+        reasons.append("%d unaccepted scan errors" % remaining_errors)
     if scan["candidate_files"] != len(section["files"]):
         reasons.append("candidate records are incomplete")
-    if any(x["error"] or x["permissions"] == "unknown" for x in section["files"]):
+    if unresolved:
         reasons.append("candidate inspection or permissions unresolved")
     return reasons, stale, max(0, age)
 
@@ -452,6 +590,13 @@ def _findings(section, policy, now):
             if path not in emitted:
                 add(1, "duplicate_key_material", path, "same key/file material appears at multiple scanned paths")
                 emitted.add(path)
+    by_path = {record["path"]: record for record in section["files"]}
+    for finding in findings:
+        record = by_path.get(finding["path"])
+        if record:
+            acceptance = _finding_approval(record, finding["code"], policy, section["platform"])
+            if acceptance:
+                finding["accepted"] = acceptance
     return findings
 
 
@@ -495,15 +640,21 @@ def check_certificate_hygiene_scan(params, section):
         yield Result(state=State.UNKNOWN, summary="No valid certificate-file scan report")
         return
     now = time.time()
+    policy_error = False
     try:
-        policy = _policy(params, now)
+        policy = _policy(params, now, section.get("approved_files", []), section["platform"])
     except (ValueError, TypeError, OverflowError):
-        yield Result(state=State.UNKNOWN, summary="Invalid certificate hygiene policy")
-        return
+        policy_error = True
+        policy = _policy(dict(DEFAULT_PARAMETERS), now)
     reasons, stale, age = _coverage(section, policy, now)
+    if policy_error:
+        reasons.append("invalid policy; approvals disabled")
     scan = section["scan"]
     state = State.CRIT if stale else State.UNKNOWN if reasons else State.OK
-    summary = "; ".join(reasons) if reasons else "Declared scan scope completed"
+    accepted_health, ignored_errors, _unresolved = _accepted_file_health(section, policy)
+    summary = "; ".join(reasons) if reasons else (
+        "Declared scope traversed; %d accepted file assessment findings" % len(accepted_health)
+        if accepted_health else "Declared scan scope completed")
     summary += "; %d files examined, %d candidates, age %.0fs" % (scan["scanned_files"], len(section["files"]), age)
     details = [
         "Platform: %s; collector: %s" % (section["platform"], _display(section["collector_version"])),
@@ -513,6 +664,10 @@ def check_certificate_hygiene_scan(params, section):
         (scan["content_scan_bytes"], scan["max_file_size"], scan["skipped_files"]),
         "Completion covers the declared regular-file scope, not archives, offline disks or arbitrary embedded secrets.",
     ]
+    if accepted_health:
+        details.append("%d exact-file assessment findings accepted; %d corresponding raw scan errors retained for audit. "
+                       "See Certificate file security for owner, reason and expiry." %
+                       (len(accepted_health), ignored_errors))
     if "limits" in scan:
         limits = scan["limits"]
         details.append("Effective budgets: %d seconds; %d files; %d candidates; %d bytes read budget" %
@@ -540,7 +695,7 @@ def check_certificate_hygiene_findings(params, section):
     now = time.time()
     policy_error = False
     try:
-        policy = _policy(params, now)
+        policy = _policy(params, now, section.get("approved_files", []), section["platform"])
     except (ValueError, TypeError, OverflowError):
         policy_error = True
         policy = _policy(dict(DEFAULT_PARAMETERS), now)
@@ -548,28 +703,42 @@ def check_certificate_hygiene_findings(params, section):
     reasons, stale, _age = _coverage(section, policy, now)
     if policy_error:
         reasons.append("invalid policy; approvals disabled")
-    critical = sum(x["state"] == 2 for x in findings)
-    warnings = sum(x["state"] == 1 for x in findings)
+    active = [item for item in findings if "accepted" not in item]
+    accepted = [item for item in findings if "accepted" in item]
+    critical = sum(x["state"] == 2 for x in active)
+    warnings = sum(x["state"] == 1 for x in active)
     state = State.CRIT if critical else State.UNKNOWN if reasons else State.WARN if warnings else State.OK
     summary = "%d critical and %d warning findings across %d candidates" % (critical, warnings, len(section["files"]))
+    if accepted:
+        summary += "; %d accepted findings" % len(accepted)
     if reasons:
         summary += "; coverage incomplete" + (" or stale" if stale else "")
     if policy_error:
         summary += "; invalid policy"
-    findings.sort(key=lambda x: (-x["state"], x["path"], x["code"]))
+    active.sort(key=lambda x: (-x["state"], x["path"], x["code"]))
+    accepted.sort(key=lambda x: (-x["state"], x["path"], x["code"]))
     by_path = {record["path"]: record for record in section["files"]}
-    shown_findings = findings[:policy["max_details"]]
-    details = [
-        "[%s] %s: %s — %s%s" % ("CRIT" if item["state"] == 2 else "WARN", item["code"],
-                                _display(item["path"]), _display(item["message"], 600),
-                                "; found by " + ", ".join(by_path[item["path"]]["discovery_sources"])
-                                if item["path"] in by_path else "")
-        for item in shown_findings
-    ]
+    shown_findings = (active + accepted)[:policy["max_details"]]
+    details = []
+    for item in shown_findings:
+        original = "CRIT" if item["state"] == 2 else "WARN"
+        status = "ACCEPTED; original " + original if "accepted" in item else original
+        line = "[%s] %s: %s — %s" % (
+            status, item["code"], _display(item["path"]), _display(item["message"], 600))
+        record = by_path.get(item["path"])
+        if record:
+            line += "; found by " + ", ".join(record["discovery_sources"])
+            if record["sha256"]:
+                line += "; SHA-256=" + record["sha256"]
+        if "accepted" in item:
+            entry = item["accepted"]
+            line += "; accepted via %s; owner=%s; reason=%s; valid through %s UTC" % (
+                entry["source"], _display(entry["owner"], 512), _display(entry["reason"], 512), entry["expires"])
+        details.append(line)
     if len(findings) > policy["max_details"]:
         details.append("%d further findings; increase detail limit or inspect host metadata." % (len(findings) - policy["max_details"]))
-    if not findings:
-        details.append("No policy findings in the observed scope. This is not a claim that the entire host contains no key material.")
+    if not active:
+        details.append("No unaccepted policy findings in the observed scope. This is not a claim that the entire host contains no key material.")
     material = {name: 0 for name in ("certificate_only", "unprotected_key", "encrypted_key", "unknown_protection", "unresolved")}
     for record in section["files"]:
         material[_material_class(record)] += 1
@@ -587,6 +756,7 @@ def check_certificate_hygiene_findings(params, section):
     yield Result(state=state, summary=summary, details="\n".join(details))
     yield Metric("certificate_critical_findings", critical)
     yield Metric("certificate_warning_findings", warnings)
+    yield Metric("certificate_accepted_findings", len(accepted))
     yield Metric("certificate_sensitive_files", sum(_sensitive(x) for x in section["files"]))
     for name, count in material.items():
         yield Metric("certificate_material_" + name, count)
