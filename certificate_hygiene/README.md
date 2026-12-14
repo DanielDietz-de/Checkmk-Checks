@@ -219,7 +219,8 @@ Verify the downloaded checksum file before installation:
 
 ```bash
 sha256sum -c certificate_hygiene-1.1.0.mkp.sha256
-mkp install certificate_hygiene-1.1.0.mkp
+mkp add certificate_hygiene-1.1.0.mkp
+mkp enable certificate_hygiene 1.1.0
 ```
 
 The MKP installs checks/rules/manuals and exposes host files below
@@ -592,7 +593,8 @@ and prior monitoring evidence. There are no migration accounts or credentials.
 To remove, first remove deployment assignments and asynchronous plugin
 entries, then the host collector, optional Windows launcher, config and their plugin-specific
 agent cache. In the site, remove certificate-hygiene rules/services and run
-`mkp remove certificate_hygiene`. Do not delete the whole shared agent cache
+`mkp disable certificate_hygiene 1.1.0` followed by
+`mkp remove certificate_hygiene 1.1.0`. Do not delete the whole shared agent cache
 or unrelated plugin configuration. Certificate/key files are never removed
 by this package or by its removal procedure.
 

@@ -5,7 +5,7 @@ scope, resource limit and exact-file operator approval before producing local
 Linux/Windows artifacts. The central check evaluates approvals; raw observations
 remain intact. Invalid rules stop baking instead of expanding scope. The Windows launcher
 is the only executable plug-in; its PowerShell payload belongs in the agent bin
-directory. Relative v1 imports preserve Checkmk 2.4 and 2.5 compatibility.
+directory. The public base API import works in Raw 2.4 and all supported 2.5 editions.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import posixpath
 import re
 from typing import Any
 
-from .bakery_api.v1 import OS, Plugin, PluginConfig, SystemBinary, WindowsConfigItems, register
+from cmk.base.plugins.bakery.bakery_api.v1 import OS, Plugin, PluginConfig, SystemBinary, WindowsConfigItems, register
 
 _PROFILES = {
     "standard": {

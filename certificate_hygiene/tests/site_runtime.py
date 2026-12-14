@@ -116,7 +116,7 @@ class SiteRuntimeTests(unittest.TestCase):
                         try:
                             completed = subprocess.run(
                                 [str(SITE / "bin/cmk"), "-v", "--cache", "--no-tcp", "-I",
-                                 "--detect-plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
+                                 "--plugins=certificate_hygiene_scan,certificate_hygiene_findings", hostname],
                                 capture_output=True, text=True, timeout=90, check=False,
                             )
                         except subprocess.TimeoutExpired as exc:

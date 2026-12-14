@@ -30,13 +30,15 @@ class Artifact:
 
 @pytest.fixture
 def bakery(monkeypatch):
-    """Load Bakery behind isolated relative-import modules, restored after each test."""
+    """Load Bakery behind reversible doubles for the shared public base API path."""
     package = "certificate_hygiene_bakery_test"
-    for name in (package, package + ".bakery_api", package + ".bakery_api.v1"):
+    api_name = "cmk.base.plugins.bakery.bakery_api.v1"
+    for name in ("cmk", "cmk.base", "cmk.base.plugins", "cmk.base.plugins.bakery",
+                 "cmk.base.plugins.bakery.bakery_api", api_name):
         module = ModuleType(name)
         module.__path__ = []
         monkeypatch.setitem(sys.modules, name, module)
-    api = sys.modules[package + ".bakery_api.v1"]
+    api = sys.modules[api_name]
     api.OS = SimpleNamespace(LINUX="linux", WINDOWS="windows")
     for name in ("Plugin", "PluginConfig", "SystemBinary", "WindowsConfigItems"):
         setattr(api, name, type(name, (Artifact,), {}))
