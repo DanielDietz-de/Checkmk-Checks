@@ -299,9 +299,9 @@
     "title": "DNS Zone Monitor",
     "name": "dns_zone_monitor",
     "description": "Provider-independent external DNS monitoring against an approved local baseline, with direct authoritative probes, parent NS/DS/glue monitoring, independent optional AXFR, explicit coverage and persistent change evidence. Initial authoritative discovery stages complete or partial candidates for explicit Setup approval.",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "version_required": "2.4.0p5",
-    "mkp": "dns_zone_monitor/dns_zone_monitor-1.1.0.mkp"
+    "mkp": "dns_zone_monitor/dns_zone_monitor-1.2.0.mkp"
   },
   {
     "title": "dnsdist backend health",
