@@ -29,28 +29,11 @@ Do not commit raw production API output. Create or update sanitized fixtures ins
 
 ### Stage B — Special agent
 
-After the Checkmk package is installed, manual execution as the site user will be tested with the explicit token option:
-
-```bash
-~/local/lib/python3/cmk_addons/plugins/synology_active_backup_m365/libexec/agent_synology_active_backup_m365 \
-  --host NAS_IP \
-  --port 9876 \
-  --token 'TEST_TOKEN'
-```
-
-Expected output starts with:
-
-```text
-<<<synology_active_backup_m365:sep(0)>>>
-```
-
-followed by one compact JSON object.
-
-The token must never appear in stdout/stderr.
+Install the exact candidate on an isolated Checkmk 2.5 site. Set the Password Store reference in Setup, configure the HTTPS host, port and optional trusted CA. Verify a successful fetch and confirm that the generated command contains only a reference. A wrong hostname, untrusted certificate, redirect, expired token or malformed response must fail safely. Never put a real token on the command line.
 
 ### Stage C — Checkmk registration and discovery
 
-Planned commands:
+Use a dedicated test host. Compare the output locally and keep secrets and tenant data out of logs.
 
 ```bash
 cmk -D <nas-host>
@@ -65,6 +48,10 @@ Expected services:
 Synology M365 Backup Health
 Synology M365 Backup <task_id>
 ```
+
+### Stage D — release acceptance
+
+Set the required IDs on Health. Compare every discovered task with DSM, including latest status, last full success, runtime and transferred bytes. Confirm metrics and graphs. Observe one full backup cycle with fresh snapshots and confirm that only a fully successful run advances last success. Simulate failures using an isolated test endpoint. Verify missing required tasks, running too long, never succeeded and recovery. Remove the test rule, disable the MKP, reload, then restore and verify discovery. Record the SHA-256, site version, times and anonymized results. A fixture replay is not a live NAS acceptance.
 
 ## Fixture scenarios
 

@@ -4,7 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
+import ssl
+from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
@@ -12,7 +16,6 @@ from collections.abc import Mapping
 
 from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_secret_option as resolve_secret
 
-SECTION = "synology_active_backup_m365"
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
@@ -26,8 +29,10 @@ def _parser() -> argparse.ArgumentParser:
         description="Retrieve one Synology Active Backup for Microsoft 365 status snapshot."
     )
     parser.add_argument("--host", required=True, help="Synology NAS host name or IP address")
-    parser.add_argument("--port", type=int, default=9876, help="Collector API TCP port")
+    parser.add_argument("--port", type=int, default=443, help="Collector API TCP port")
     parser.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout in seconds")
+    parser.add_argument("--ca-file", help="Additional trusted PEM CA bundle (absolute path)")
+    parser.add_argument("--protected-http", action="store_true", help="Only for an independently encrypted tunnel")
     parser_add_secret_option(
         parser,
         long="--token",
@@ -39,12 +44,15 @@ def _parser() -> argparse.ArgumentParser:
 
 def _normalized_host(host: str) -> str:
     value = host.strip()
-    if not value:
-        raise ValueError("API host must not be empty")
-    if "://" in value or "/" in value:
-        raise ValueError("API host must be a host name or IP address, not a URL")
-    if ":" in value and not (value.startswith("[") and value.endswith("]")):
-        return f"[{value}]"
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    if ":" in value and "%" not in value:
+        return f"[{ipaddress.IPv6Address(value)}]"
+    if len(value) > 253 or not all(
+        re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+        for label in value.split(".")
+    ):
+        raise ValueError("Invalid collector host")
     return value
 
 
@@ -65,29 +73,53 @@ def _validate_payload(payload: object) -> Mapping[str, object]:
 
     if not isinstance(payload.get("health"), dict):
         raise ValueError("Collector field 'health' is not an object")
+    # The upstream Go snapshot serializes a nil job slice as JSON null.
+    if payload["jobs"] is None and payload["health"].get("job_count") == 0:
+        payload["jobs"] = []
     if not isinstance(payload.get("jobs"), list):
         raise ValueError("Collector field 'jobs' is not a list")
     if not isinstance(payload.get("sources"), list):
         raise ValueError("Collector field 'sources' is not a list")
 
+    count = payload["health"].get("job_count")
+    if type(count) is not int or count != len(payload["jobs"]):
+        raise ValueError("Invalid or inconsistent collector job count")
+    for key in ("jobs", "sources"):
+        if any(not isinstance(row, dict) or not isinstance(row.get("product"), str)
+               or not row["product"].strip() for row in payload[key]):
+            raise ValueError("Invalid collector record")
     return payload
 
 
-def _fetch(host: str, port: int, token: str, timeout: float) -> Mapping[str, object]:
-    url = f"http://{_normalized_host(host)}:{port}/api/v1/status"
+def _fetch(host: str, port: int, token: str, timeout: float, *,
+           ca_file: str | None = None, protected_http: bool = False) -> Mapping[str, object]:
+    if not token.isascii() or not token.isprintable() or not token.strip():
+        raise ValueError("Invalid API token")
+    if protected_http and ca_file:
+        raise ValueError("A CA bundle requires HTTPS")
+    scheme = "http" if protected_http else "https"
+    handlers = [urllib.request.ProxyHandler({}), _RejectRedirects()]
+    if not protected_http:
+        context = ssl.create_default_context()
+        if ca_file:
+            if not Path(ca_file).is_absolute() or not Path(ca_file).is_file():
+                raise ValueError("Expected an absolute CA bundle path")
+            context.load_verify_locations(cafile=ca_file)
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    url = f"{scheme}://{_normalized_host(host)}:{port}/api/v1/status"
     request = urllib.request.Request(
         url,
         headers={
             "Accept": "application/json",
             "Authorization": f"Bearer {token}",
-            "User-Agent": "checkmk-synology-active-backup-m365/0.1",
+            "User-Agent": "checkmk-synology-active-backup-m365/1.0.0",
         },
         method="GET",
     )
 
     # Do not inherit HTTP(S)_PROXY for an authenticated management request and
     # do not follow redirects carrying the Bearer token to a different origin.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RejectRedirects())
+    opener = urllib.request.build_opener(*handlers)
 
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -101,7 +133,9 @@ def _fetch(host: str, port: int, token: str, timeout: float) -> Mapping[str, obj
             raise RuntimeError(f"Collector redirect rejected (HTTP {exc.code})") from exc
         raise RuntimeError(f"Collector request failed (HTTP {exc.code})") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Collector connection failed: {exc.reason}") from exc
+        if isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise RuntimeError("Collector TLS certificate verification failed") from exc
+        raise RuntimeError("Collector connection failed") from exc
     except TimeoutError as exc:
         raise RuntimeError("Collector request timed out") from exc
 
@@ -125,13 +159,18 @@ def main() -> int:
         token = resolve_secret(args, "token").reveal()
         if not token:
             raise ValueError("API token must not be empty")
-        payload = _fetch(args.host, args.port, token, args.timeout)
+        payload = _fetch(args.host, args.port, token, args.timeout,
+                         ca_file=args.ca_file, protected_http=args.protected_http)
     except (RuntimeError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    print(f"<<<{SECTION}:sep(0)>>>")
-    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    except (OSError, RecursionError, KeyError):
+        print("ERROR: Collector or credential access failed", file=sys.stderr)
+        return 2
+
+    print("<<<synology_active_backup_m365:sep(0)>>>")
+    print(json.dumps(payload, ensure_ascii=True, separators=(",", ":")))
     return 0
 
 

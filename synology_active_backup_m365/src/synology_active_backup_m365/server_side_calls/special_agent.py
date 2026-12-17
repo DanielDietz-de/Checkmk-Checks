@@ -29,6 +29,15 @@ def _agent_arguments(
         raise ValueError("Missing required parameter: api_host")
 
     api_port = _bounded_number(params, "api_port", 1, 65535)
+    if not api_port.isascii() or not api_port.isdecimal():
+        raise ValueError("Expected a whole port number")
+    options: list[str] = []
+    if params.get("protected_http") is True:
+        if params.get("ca_file"):
+            raise ValueError("A CA bundle requires HTTPS")
+        options.append("--protected-http")
+    elif params.get("ca_file"):
+        options.extend(["--ca-file", str(params["ca_file"])])
     timeout = _bounded_number(params, "timeout", 0.1, 120)
     api_token = params.get("api_token")
     if api_token is None:
@@ -36,6 +45,7 @@ def _agent_arguments(
 
     yield SpecialAgentCommand(
         command_arguments=[
+            *options,
             "--host",
             api_host,
             "--port",

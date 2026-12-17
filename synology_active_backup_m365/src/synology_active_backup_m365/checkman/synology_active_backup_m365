@@ -30,9 +30,12 @@ description:
  Metrics cover collector age, latest-run age, last-success age, runtime, and
  transferred bytes.
 
- The collector API uses HTTP by default. Production use requires a protected
- management path and strict source filtering until a verified TLS deployment path
- is enabled and tested.
+ Configure required task IDs on Health. A missing required task is CRIT.
+ Ambiguous IDs and invalid timestamps yield UNKNOWN. Running tasks warn at
+ 12 hours and become critical at 24 hours. Snapshot limits default to 15 and
+ 30 minutes. Use verified HTTPS and optionally a trusted PEM CA bundle.
+ Use HTTP only through an independently protected tunnel. Monitor Check_MK
+ for authentication, transport and payload errors.
 
 inventory:
  One health service is always discovered. One additional service is discovered for

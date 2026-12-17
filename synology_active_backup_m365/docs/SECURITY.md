@@ -8,20 +8,9 @@ The Checkmk integration retrieves monitoring data from the token-protected API o
 
 The upstream collector exposes HTTP on TCP/9876 by default. HTTP protects neither the Bearer token nor the returned monitoring data against interception.
 
-For the initial acceptance test:
+Use verified HTTPS by default. Terminate TLS at a trusted reverse proxy on the same NAS, restrict ingress to the site, and isolate port 9876. Allow GET /api/v1/status only during normal operation. Never publish the DSM configuration API. Keep names redacted and rotate any credentials used in earlier plain HTTP tests.
 
-- never expose TCP/9876 to the Internet;
-- restrict access with the DSM firewall to the Checkmk server or a single temporary test host;
-- use a dedicated management network where possible;
-- remove temporary broad firewall rules after testing;
-- keep `privacy.redact_names: true` unless identifiable M365 object names are explicitly required.
-
-Production hardening must select and test one of these patterns before the integration is declared production-ready:
-
-1. verified HTTPS in front of the collector API, for example through a controlled reverse proxy; or
-2. another equivalently protected management transport with strict source filtering and documented trust assumptions.
-
-Certificate verification must remain enabled for remote HTTPS. An `insecure` certificate mode will not be the production default.
+The executable uses system trust plus an optional absolute path to a site-readable PEM CA file. Certificate and hostname verification cannot be disabled. Configure the certificate DNS name. An explicit protected HTTP option is for an independently encrypted tunnel only. Network filtering by itself is insufficient. The tunnel and CA options are mutually exclusive.
 
 ## API token handling in Checkmk
 
@@ -39,7 +28,7 @@ The special agent must never:
 - send the token through an environment-configured HTTP proxy;
 - follow an authenticated HTTP redirect to another origin.
 
-The initial special-agent implementation therefore disables environment proxy inheritance and rejects redirects.
+The special-agent implementation therefore disables environment proxy inheritance and rejects redirects.
 
 ## Data minimization
 

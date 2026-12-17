@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+- Default to verified HTTPS with optional private CA trust and an explicit tunnel option.
+- Alert on missing required tasks, ambiguous identities and invalid snapshots.
+- Require evidence of full success and monitor running time independently.
+- Add behavior tests and document migration, rollback and live release qualification.
+
 ## 0.1.0 - 2026-09-17
 
 - Add the initial `synology_active_backup_m365` package framework.

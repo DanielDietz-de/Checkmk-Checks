@@ -51,7 +51,7 @@ This repository owns:
 - validating the API response before emitting a Checkmk section;
 - discovering the health service and M365 task services;
 - evaluating Checkmk states;
-- age/runtime/size metrics and future threshold rules;
+- age/runtime/size metrics and threshold rules;
 - stale-data, missing-database, and missing-job policy;
 - Checkmk MKP packaging and compatibility tests.
 
@@ -106,10 +106,10 @@ The real NAS acceptance payload is authoritative for finalizing edge cases.
 - collector errors;
 - no M365 jobs where jobs are expected.
 
-A later production stage will add an explicit expected-job policy so deletion or accidental removal of a configured backup task can become a deterministic alert rather than only a discovery change.
+Set the expected_tasks parameter on Health. An absent configured task yields CRIT independently of discovery. A missing discovered item yields UNKNOWN. Duplicate IDs yield UNKNOWN because selecting the first source could hide a failure. The collector reads historical logs, so a deleted task may remain visible until its history expires. Last-success age continues to advance in that case.
 
 ## Network and trust boundaries
 
-The upstream API is HTTP by default. The current acceptance flow therefore assumes a restricted management network and a DSM firewall rule limited to the Checkmk server/test host. Production deployment requires either a verified TLS path or an equivalently controlled transport boundary.
+Use verified HTTPS with an optional private CA or an explicitly configured encrypted tunnel. The collector itself defaults to HTTP.
 
 See [`SECURITY.md`](SECURITY.md).

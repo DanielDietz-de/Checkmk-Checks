@@ -9,6 +9,7 @@ from cmk.rulesets.v1.form_specs import (
     Float,
     LevelDirection,
     SimpleLevels,
+    String,
 )
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition, Topic
 
@@ -16,6 +17,28 @@ from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition, To
 def _parameter_form() -> Dictionary:
     return Dictionary(
         elements={
+            "expected_tasks": DictElement(
+                parameter_form=String(
+                    title=Title("Required backup task IDs (Health service)"),
+                    help_text=Help("Comma-separated task IDs. Apply this rule to Health. Missing tasks are CRIT."),
+                ),
+            ),
+            "collector_age_upper": DictElement(
+                parameter_form=SimpleLevels(
+                    title=Title("Maximum snapshot age (Health service)"),
+                    form_spec_template=Float(unit_symbol="s"),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(900.0, 1800.0)),
+                ),
+            ),
+            "runtime_upper": DictElement(
+                parameter_form=SimpleLevels(
+                    title=Title("Maximum elapsed time for running backups"),
+                    form_spec_template=Float(unit_symbol="s"),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(43200.0, 86400.0)),
+                ),
+            ),
             "last_success_age_upper": DictElement(
                 required=True,
                 parameter_form=SimpleLevels(
