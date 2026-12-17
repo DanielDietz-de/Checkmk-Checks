@@ -119,8 +119,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `dns_policy_status` version `1.0.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
 - Canonical manifest: `dns_policy_status/src/info`; it declares 8 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `dns_policy_status-1.0.0.mkp`.
+- Checksum files present: `dns_policy_status-1.0.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -280,12 +280,36 @@
     "mkp": "discover_os_labels/discover_os_labels-3.0.3.mkp"
   },
   {
+    "title": "DNS response content probe",
+    "name": "dns_content_probe",
+    "description": "Check four controlled DNS names over both UDP and TCP, including the policy response and an unaffected neighbour.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "dns_content_probe/dns_content_probe-1.0.0.mkp"
+  },
+  {
+    "title": "DNS policy writer and enforcement",
+    "name": "dns_policy_status",
+    "description": "Read an independent DNS policy health report to monitor writer exclusivity, expiry and verified enforcement on every expected resolver.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "dns_policy_status/dns_policy_status-1.0.0.mkp"
+  },
+  {
     "title": "DNS Zone Monitor",
     "name": "dns_zone_monitor",
     "description": "Provider-independent external DNS monitoring against an approved local baseline, with direct authoritative probes, parent NS/DS/glue monitoring, independent optional AXFR, explicit coverage and persistent change evidence. Initial authoritative discovery stages complete or partial candidates for explicit Setup approval.",
     "version": "1.1.0",
     "version_required": "2.4.0p5",
     "mkp": "dns_zone_monitor/dns_zone_monitor-1.1.0.mkp"
+  },
+  {
+    "title": "dnsdist backend health",
+    "name": "dnsdist_backends",
+    "description": "Monitor backend availability, pool size and aggregate query rate over the local dnsdist API.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "dnsdist_backends/dnsdist_backends-1.0.0.mkp"
   },
   {
     "title": "Agent Based Docker Monitoring",
@@ -560,6 +584,14 @@
     "mkp": "postgres_replication/postgres_replication-2.0.2.mkp"
   },
   {
+    "title": "PowerDNS Recursor and RPZ",
+    "name": "powerdns_recursor",
+    "description": "Monitor Recursor DNS and cache counters plus the loaded serial, records and failed transfers of each discovered RPZ.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "powerdns_recursor/powerdns_recursor-1.0.0.mkp"
+  },
+  {
     "title": "Puppet Agent Monitor",
     "name": "puppet_agent",
     "description": "Monitor the installed Puppet Agent",
@@ -814,5 +846,21 @@
     "version": "1.0.2",
     "version_required": "2.4.0p1",
     "mkp": "wordpress/wordpress-1.0.2.mkp"
+  },
+  {
+    "title": "Zeek DNS sensor health",
+    "name": "zeek_dns",
+    "description": "Monitor standalone Zeek packet drops and verify a positive DNS canary on the intended client to resolver path.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "zeek_dns/zeek_dns-1.0.0.mkp"
+  },
+  {
+    "title": "Zeek standalone and cluster monitoring",
+    "name": "zeek_monitor",
+    "description": "Discover Zeek peers, live packet capture, process telemetry, TCP loss estimates and log activity on standalone sensors and cluster loggers.",
+    "version": "1.0.0",
+    "version_required": "2.4.0p34",
+    "mkp": "zeek_monitor/zeek_monitor-1.0.0.mkp"
   }
 ]
