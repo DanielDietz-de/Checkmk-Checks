@@ -95,3 +95,13 @@ def test_native_setup_discovery_and_explicit_token_approval(rules):
     assert elements["allow_partial_baseline"].parameter_form.prefill.value is False
     for name in ("discovery_request", "reference_file", "baseline_approval", "delegation_approval"):
         assert not getattr(elements[name], "required", False)
+
+
+def test_transport_and_transfer_choices_preserve_existing_rules(rules):
+    fields = rules._zone().elements
+    for key, default, values in (
+        ("transport_policy", "strict", {"strict", "ipv4", "ipv6", "best_effort"}),
+        ("transfer_policy", "legacy", {"legacy", "required", "optional", "disabled"}),
+    ):
+        assert fields[key].parameter_form.prefill.value == default
+        assert {v.name for v in fields[key].parameter_form.elements} == values

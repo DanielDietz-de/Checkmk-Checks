@@ -70,6 +70,30 @@ def _zone() -> Dictionary:
                 ),
             ),
         ),
+        "transport_policy": DictElement(parameter_form=SingleChoice(
+            title=Title("DNS transport policy"),
+            elements=[
+                SingleChoiceElement(name="strict", title=Title("Dual Stack - Strict")),
+                SingleChoiceElement(name="ipv4", title=Title("IPv4 only - Monitor all DNS records")),
+                SingleChoiceElement(name="ipv6", title=Title("IPv6 only - Monitor all DNS records")),
+                SingleChoiceElement(name="best_effort", title=Title("Dual Stack - Best effort")),
+            ],
+            prefill=DefaultValue("strict"),
+            help_text=Help("External mode. Select DNS destinations only. A and AAAA records remain monitored. "
+                           "Best effort requires a fully responding opposite-family address of the same public NS."),
+        )),
+        "transfer_policy": DictElement(parameter_form=SingleChoice(
+            title=Title("Zone transfer policy"),
+            elements=[
+                SingleChoiceElement(name="legacy", title=Title("Default - Warn on unavailable transfers")),
+                SingleChoiceElement(name="required", title=Title("Required")),
+                SingleChoiceElement(name="optional", title=Title("Optional")),
+                SingleChoiceElement(name="disabled", title=Title("Disabled")),
+            ],
+            prefill=DefaultValue("legacy"),
+            help_text=Help("External mode. Required demands successful transfers. Optional treats unavailable "
+                           "transfers as information. Disabled skips AXFR. File checks and coverage remain active."),
+        )),
         "discover_authorities": DictElement(
             parameter_form=BooleanChoice(
                 title=Title("Discover public authoritative servers and delegation"),

@@ -286,6 +286,14 @@ def validate_config(raw):
         mode = entry.setdefault("mode", "external")
         if mode not in ("external", "zone"):
             raise ValueError("Unknown monitoring mode")
+        transport = entry.setdefault("transport_policy", "strict")
+        transfer = entry.setdefault("transfer_policy", "legacy")
+        if transport not in ("strict", "ipv4", "ipv6", "best_effort"):
+            raise ValueError("Invalid DNS transport policy")
+        if transfer not in ("legacy", "required", "optional", "disabled"):
+            raise ValueError("Invalid zone transfer policy")
+        if mode == "zone" and (transport != "strict" or transfer != "legacy"):
+            raise ValueError("Transport and transfer options require external monitoring mode")
         sources = entry.setdefault("sources", [])
         if (not isinstance(sources, list) or len(sources) > 8 or
                 any(not isinstance(s, str) for s in sources) or len(set(sources)) != len(sources)):
@@ -300,6 +308,8 @@ def validate_config(raw):
                 identifier(value)
             else:
                 raise ValueError("Unknown source type")
+        if transfer == "required" and sources and not any(s.startswith("axfr:") for s in sources):
+            raise ValueError("Required AXFR needs a transfer source or automatic targeting")
         servers = entry.setdefault("query_servers", [])
         if not isinstance(servers, list) or len(servers) > 16:
             raise ValueError("Configure up to 16 query endpoints")

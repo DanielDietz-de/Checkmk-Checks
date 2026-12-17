@@ -503,3 +503,70 @@ def test_partial_refresh_retains_positive_alias_replacement(monkeypatch):
     assert report["unverified_previous_pairs"] == 0
     assert any(row[:2] == ["www.example.test.", "CNAME"] for row in candidate["records"])
     assert not any(row[:2] == ["www.example.test.", "A"] for row in candidate["records"])
+
+
+V4 = "192.0.2.53"
+V6 = "2001:db8::53"
+
+
+@pytest.mark.parametrize("policy,allowed,other", [("ipv4", V4, V6), ("ipv6", V6, V4)])
+def test_family_filters_destinations_not_records(tmp_path, monkeypatch, policy, allowed, other):
+    root = core.private_dir(tmp_path / "state")
+    records = BASE + "ns IN AAAA 2001:db8::53\nwww IN AAAA 2001:db8::1\n"
+    calls = network(monkeypatch, text=records)
+    monkeypatch.setattr(core, "collect", lambda *a: pytest.fail("AXFR disabled"))
+    options = dict(transport_policy=policy, transfer_policy="disabled",
+                   query_servers=[V4, V6], sources=["axfr:" + other])
+    first = core.poll(root, "monitor", settings(**options))
+    assert {ip for ip, _, _ in calls} == {allowed}
+    assert {row[1] for row in first["candidate"]["records"]} >= {"A", "AAAA"}
+    assert first["collection"]["state"] == 0
+    opts = settings(**options, baseline_approval=first["candidate"]["ui_token"], allow_partial_baseline=True)
+    approved = core.poll(root, "monitor", opts)
+    assert approved["policy"]["excluded"] == 1
+    assert approved["availability"]["state"] == approved["integrity"]["state"] == 0
+    assert approved["coverage"]["state"] == 1
+    for new in (records.replace("::1", "::2"), BASE):
+        calls = network(monkeypatch, text=new)
+        changed = core.poll(root, "monitor", opts)
+        assert changed["changes"]["state"] == changed["integrity"]["state"] == 2
+        assert (allowed, "www.example.test.", "AAAA") in calls
+        assert {ip for ip, _, _ in calls} == {allowed}
+    network(monkeypatch, text=records)
+    switched = settings(**dict(options, transport_policy="ipv6" if policy == "ipv4" else "ipv4"))
+    assert core.poll(root, "monitor", switched)["changes"]["state"] == 2
+    assert core.poll(root, "monitor", opts)["changes"]["state"] == 0
+
+
+@pytest.mark.parametrize("fault,expected", [("timeout", 0), ("malformed", 2), ("partial", 2),
+                                            ("unmapped", 2), ("different_ns", 2), ("both", 2)])
+def test_best_effort_only_redundant_network_outages(tmp_path, monkeypatch, fault, expected):
+    root = seed(tmp_path)
+    network(monkeypatch)
+    wire = dns.query.tcp
+    parent = delegation()
+    addresses = parent["addresses"]
+    if fault == "different_ns":
+        addresses["ns2.example.test."] = [V6]
+        parent["ns"].append("ns2.example.test.")
+    elif fault != "unmapped":
+        addresses["ns.example.test."].append(V6)
+    monkeypatch.setattr(external, "discover_delegation", lambda *a, **k: parent)
+
+    def tcp(request, where, **kwargs):
+        if where == V6 or fault == "both":
+            if fault == "malformed":
+                raise ValueError("invalid DNS message")
+            if fault != "partial" or request.question[0].rdtype == dns.rdatatype.A:
+                raise dns.exception.Timeout
+        return wire(request, where, **kwargs)
+
+    monkeypatch.setattr(dns.query, "tcp", tcp)
+    result = core.poll(root, "monitor", settings(discover_authorities=True, query_servers=[V4, V6],
+                                                 transport_policy="best_effort", transfer_policy="disabled"))
+    assert result["availability"]["state"] == expected
+    assert result["policy"]["redundant_outages"] == int(expected == 0)
+    assert result["coverage"]["state"] == (1 if expected == 0 else 3)
+    assert result["integrity"]["state"] == (0 if expected == 0 else 3)
+    assert result["replication"]["state"] != 0
+    assert core.poll(root, "monitor", settings(query_servers=[V4, V6]))["availability"]["state"] == 2

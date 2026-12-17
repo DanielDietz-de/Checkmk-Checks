@@ -13,12 +13,14 @@ import time
 
 import dns.exception
 import dns.name
+import dns.query
+import dns.rcode
 import dns.rdata
 import dns.rdataclass
 import dns.rdatatype
 
 import dns_zone_core as core
-from dns_zone_delegation import discover_delegation
+from dns_zone_delegation import discover_delegation, transport_allowed
 from dns_zone_probe import probe_baseline
 from dns_zone_discovery import discover_records
 
@@ -116,7 +118,7 @@ def delegation_status(state: dict, observation: dict, now: int) -> dict:
     return pending
 
 
-def reference_targets(zone: str, records: list) -> list[str]:
+def reference_addresses(zone: str, records: list) -> dict[str, list[str]]:
     """Reuse only apex-NS addresses already present in the approved zone file."""
     apex_ns = set()
     for owner, kind, _, wire, _ in records:
@@ -124,11 +126,16 @@ def reference_targets(zone: str, records: list) -> list[str]:
             data = dns.rdata.from_wire(dns.rdataclass.IN, dns.rdatatype.NS,
                                        bytes.fromhex(wire), 0, len(wire) // 2)
             apex_ns.add(data.target.canonicalize().to_text())
-    addresses = []
+    addresses = {}
     for owner, kind, _, wire, _ in records:
         if owner in apex_ns and kind in ("A", "AAAA"):
-            addresses.append(str(ipaddress.ip_address(bytes.fromhex(wire))))
+            addresses.setdefault(owner, []).append(str(ipaddress.ip_address(bytes.fromhex(wire))))
     return addresses
+
+
+def reference_targets(zone: str, records: list) -> list[str]:
+    """Flatten the approved in-zone NS address map."""
+    return [ip for group in reference_addresses(zone, records).values() for ip in group]
 
 
 def targets(config: dict, approved: dict | None, approved_delegation: dict | None,
@@ -138,11 +145,53 @@ def targets(config: dict, approved: dict | None, approved_delegation: dict | Non
     values += [source[5:] for source in config["sources"] if source.startswith("axfr:")]
     if approved_delegation:
         values += [ip for addresses in approved_delegation["data"]["addresses"].values() for ip in addresses]
-    if approved:
-        values += reference_targets(config["zone"], approved["records"])
+    reference = reference_addresses(config["zone"], approved["records"]) if approved else {}
+    values += [ip for group in reference.values() for ip in group]
     values += [ip for addresses in observation.get("addresses", {}).values() for ip in addresses]
     unique = list(dict.fromkeys(str(ipaddress.ip_address(value)) for value in values))
-    return unique[:MAX_TARGETS], len(unique) <= MAX_TARGETS
+    policy = config["transport_policy"]
+    selected = [ip for ip in unique if transport_allowed(ip, policy)]
+    excluded = [ip for ip in unique if ip not in selected]
+    # Keep both the approved and observed NS identities, including v6-only
+    # names that would otherwise silently disappear in IPv4 mode.
+    missing = set()
+    for data in (observation, (approved_delegation or {}).get("data", {}), {"addresses": reference}):
+        for name, addresses in data.get("addresses", {}).items():
+            if addresses and not any(transport_allowed(ip, policy) for ip in addresses):
+                missing.add(name)
+    return selected[:MAX_TARGETS], len(selected) <= MAX_TARGETS, excluded, sorted(missing)
+
+
+def best_effort(probe, delegation):
+    """Discount only whole-endpoint network outages with verified redundant answers.
+
+    Unmapped pins, partially failed endpoints, invalid answers and exhausted
+    budgets stay visible. A shared IP must have redundancy for every NS name.
+    """
+    servers = probe["server_results"]
+    if (not delegation.get("complete") or not servers or not probe["expected"]
+            or probe.get("output_limited") or len(probe["observations"]) != probe["expected"]):
+        return []
+    per_server = probe["expected"] // len(servers)
+    errors = {}
+    for answer in probe["observations"]:
+        if answer.get("transport_error"):
+            ip = answer["server"]
+            errors[ip] = errors.get(ip, 0) + 1
+    healthy = {ip for ip, stats in servers.items() if stats["checked"] == per_server}
+    groups = delegation["addresses"].values()
+    tolerated = []
+    for ip, count in errors.items():
+        owners = [group for group in groups if ip in group]
+        if count == per_server and owners and all(
+            any(peer in healthy and (":" in peer) != (":" in ip) for peer in group)
+            for group in owners
+        ):
+            tolerated.append(ip)
+    if tolerated:
+        probe["expected"] -= len(tolerated) * per_server
+        probe["complete"] = probe["checked"] == probe["expected"]
+    return sorted(tolerated)
 
 
 def change_records(before: list, after: list, owner: str, kind: str) -> dict:
@@ -212,7 +261,7 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
             item["hash"] = core.digest(remaining)
             if not remaining and not item.get("overflow"):
                 state["snapshot_findings"].pop(source)
-    if (probe["complete"] and probe["expected"] and not any(live_levels)
+    if (not probe.get("restricted") and probe["complete"] and probe["expected"] and not any(live_levels)
             and not state.get("probe_overflow", {}).get("requires_complete_reference")):
         state.pop("probe_overflow", None)
     levels = [core.severity(item["change"], config) for item in pending.values()] + live_levels
@@ -237,6 +286,15 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
                   details, checked=probe["checked"])
 
 
+def remember_disagreement(state, kind, endpoints):
+    """Bound the union of participants until each has been rechecked."""
+    key = kind + "_mismatch_endpoints"
+    if key not in state and kind + "_mismatch_since" in state:
+        return  # Pre-upgrade timers lack endpoint evidence.
+    involved = set(state.get(key, ())) | set(endpoints)
+    state[key] = sorted(involved) if len(involved) <= MAX_TARGETS else ["untracked"]
+
+
 def probe_replication(state: dict, probe: dict, config: dict, now: int) -> dict:
     """Compare actual public answers across targets, independently of the baseline."""
     by_rrset = {}
@@ -246,14 +304,21 @@ def probe_replication(state: dict, probe: dict, config: dict, now: int) -> dict:
                 (observation["server"], core.digest(observation["after"])))
     differing = [key for key, values in by_rrset.items() if len({value[1] for value in values}) > 1]
     if differing:
+        remember_disagreement(state, "query", (ip for key in differing for ip, _ in by_rrset[key]))
         since = state.setdefault("query_mismatch_since", now)
         level = 1 if now - since < config["replication_grace"] else 2
         return status(level, f"{len(differing)} known RRsets differ between authoritative endpoints",
                       [f"{owner} {kind}" for owner, kind in differing[:core.MAX_DETAIL]])
     if not probe["complete"]:
         return status(3, "Replication cannot be fully assessed because some queries failed or were not run")
+    verified = {ip for ip, stats in probe["server_results"].items() if stats["checked"]}
+    prior = state.get("query_mismatch_endpoints")
+    if "query_mismatch_since" in state and (
+            (prior is None and probe.get("restricted")) or (prior and not verified.issuperset(prior))):
+        return status(3, "Earlier endpoint disagreement cannot be rechecked across all transports")
     state.pop("query_mismatch_since", None)
-    if len(probe["server_results"]) < 2:
+    state.pop("query_mismatch_endpoints", None)
+    if len(verified) < 2:
         return status(1, "Only one authoritative endpoint; cross-server consistency not tested")
     return status(0, "All queried authoritative endpoints agree on known RRsets")
 
@@ -265,14 +330,16 @@ def census_replication(state: dict, census: dict, complete: bool, config: dict, 
     if len(set(public.values())) > 1:
         # Keep a separate clock: unavailable transfers are not disagreement, and
         # agreeing known RRsets cannot resolve differences at unknown owner names.
+        remember_disagreement(state, "census", public)
         since = state.setdefault("census_mismatch_since", now)
         level = 1 if now - since < config["replication_grace"] else 2
         details = [f"{source}: SHA-256 {identity}" for source, identity in sorted(public.items())]
         if not complete:
             details.append("Some authoritative endpoints have no complete live snapshot")
         return status(level, "Complete authoritative zone snapshots disagree", details)
-    if complete:
+    if complete and set(public).issuperset(state.get("census_mismatch_endpoints", [])):
         state.pop("census_mismatch_since", None)
+        state.pop("census_mismatch_endpoints", None)
     elif "census_mismatch_since" in state:
         return status(3, "Earlier full-zone replication disagreement cannot be completely rechecked",
                       ["Incomplete AXFR collection preserves the original disagreement timer"])
@@ -282,11 +349,19 @@ def census_replication(state: dict, census: dict, complete: bool, config: dict, 
 def collect_census(root, config: dict, servers: list[str]) -> tuple[dict, list[str], list[str]]:
     """Use a separate budget after direct checks; exports are not public evidence."""
     explicit = config["sources"]
-    requested = explicit or ["axfr:" + server for server in servers[:8]]
-    omitted = not explicit and len(servers) > 8
+    policy = config["transfer_policy"]
+    enabled = policy != "disabled"
+    requested = [s for s in explicit if s.startswith("file:") or
+                 (enabled and transport_allowed(s[5:], config["transport_policy"]))]
+    if enabled and not explicit:
+        requested = ["axfr:" + server for server in servers[:8]]
+    omitted = enabled and not explicit and len(servers) > 8
     deadline = time.monotonic() + config["collect_budget"]
     successful = {}
     failures = []
+    unavailable = []
+    if policy == "required":
+        failures.extend(s + " excluded by transport policy" for s in explicit if s not in requested)
     for source in requested:
         try:
             if time.monotonic() >= deadline:
@@ -294,11 +369,37 @@ def collect_census(root, config: dict, servers: list[str]) -> tuple[dict, list[s
             successful[source] = core.collect(source, config["zone"], root,
                                               config.get("key") if source in explicit else None,
                                               config["export_max_age"], deadline)
-        except (dns.exception.DNSException, OSError, EOFError, ValueError, KeyError, TypeError):
-            failures.append(source)
+        except (dns.exception.DNSException, OSError, EOFError, ValueError, KeyError, TypeError) as exc:
+            # Missing key files, invalid signatures and malformed zone data are
+            # never optional. Treat an explicit unsigned refusal as expected.
+            refused = isinstance(exc, dns.query.TransferError) and exc.rcode == dns.rcode.REFUSED
+            if (source.startswith("axfr:") and not (source in explicit and config.get("key"))
+                    and (refused or isinstance(exc, (ConnectionError, TimeoutError, dns.exception.Timeout)))):
+                unavailable.append(source)
+            else:
+                failures.append(source)
     if omitted:
         failures.append("additional endpoints not transferred (per-zone transfer bound)")
-    return successful, failures, requested
+    return successful, failures, requested, unavailable
+
+
+def collection_status(policy, census, failures, requested, unavailable, consistent):
+    """Optional refusal must not mask source errors or disagreement."""
+    if policy == "required" and (failures or unavailable or not consistent):
+        return status(2, "Required zone transfers incomplete or inconsistent", failures + unavailable)
+    if failures or (unavailable and policy != "optional"):
+        return status(1, f"Complete census unavailable ({len(failures)+len(unavailable)} issues); "
+                      "independent baseline checks remain active", failures + unavailable)
+    if census and not consistent:
+        return status(1, "Complete snapshots collected but sources disagree")
+    if policy == "disabled":
+        return status(0, f"AXFR disabled by policy; {len(census)} local snapshots collected")
+    if not requested:
+        return status(1, "No complete census source configured or discovered")
+    if unavailable:
+        return status(0, f"Optional AXFR unavailable on {len(unavailable)} endpoints; "
+                      f"{len(census)} complete snapshots collected", unavailable)
+    return status(0, f"{len(census)} complete zone snapshots collected")
 
 
 def census_changes(state: dict, census: dict, approved: dict | None, config: dict, now: int) -> None:
@@ -483,7 +584,7 @@ def poll_external(root, host: str, config: dict) -> dict:
                 # Discovery cannot consume the separately allocated direct-query budget.
                 delegation = discover_delegation(
                     zone, time.monotonic() + min(15.0, config["query_budget"]),
-                    query_timeout=config["query_timeout"])
+                    query_timeout=config["query_timeout"], transport_policy=config["transport_policy"])
                 delegation_result = delegation_status(state, delegation, now)
                 delegation_error = core.apply_setup_delegation(state, config, int(time.time()))
                 if not delegation_error and state.get("approved_delegation", {}).get("hash") == state.get("delegation_candidate", {}).get("hash") and state.get("delegation_last_complete"):
@@ -500,7 +601,11 @@ def poll_external(root, host: str, config: dict) -> dict:
                 delegation = {"ok": False, "complete": False, "addresses": {}}
                 state["delegation_last_complete"] = False
                 delegation_result = status(1, "Public delegation discovery disabled; only pinned/reference targets checked")
-            servers, targets_complete = targets(config, approved, state.get("approved_delegation"), delegation)
+            servers, targets_complete, excluded, missing = targets(
+                config, approved, state.get("approved_delegation"), delegation)
+            transport = config["transport_policy"]
+            transfer = config["transfer_policy"]
+            tolerated = []
             empty_probe = {"checked": 0, "expected": 0, "complete": False, "observations": [],
                            "failures": 0, "excluded": [], "server_results": {}}
             if approved and servers:
@@ -508,6 +613,11 @@ def poll_external(root, host: str, config: dict) -> dict:
                     zone, approved["records"], servers,
                     deadline=time.monotonic() + config["query_budget"],
                     limit=config["resolution_limit"], timeout=config["query_timeout"])
+                if transport == "best_effort" and targets_complete and not missing:
+                    tolerated = best_effort(probe, delegation)
+                probe["restricted"] = bool(excluded or tolerated or missing or not targets_complete)
+                if missing or not targets_complete:
+                    probe["complete"] = False
                 direct = apply_probes(state, probe, config, now, approved)
                 replication = probe_replication(state, probe, config, now)
             else:
@@ -515,10 +625,12 @@ def poll_external(root, host: str, config: dict) -> dict:
                 direct = status(3, "No approved baseline" if not approved else "No authoritative query endpoints", checked=0)
                 replication = status(3, "No baseline query evidence for replication")
             # This operation is deliberately after probing and has its own budget.
-            census, failures, requested = collect_census(root, config, servers)
+            census, failures, requested, unavailable = collect_census(root, config, servers)
             census_changes(state, census, approved, config, now)
             discovery_error = stage_discovery(root, state, config, servers, census, now)
             current = next(iter(census.values()), None)
+            if transfer == "required" and not config["sources"] and (missing or not targets_complete):
+                failures.append("Not all authoritative nameservers have eligible transfer destinations")
             all_census = bool(requested) and not failures and len(census) == len(requested)
             consistent = bool(census) and len({item["hash"] for item in census.values()}) == 1
             if current is not None:
@@ -528,17 +640,13 @@ def poll_external(root, host: str, config: dict) -> dict:
             state["last_attempt_ok"] = all_census and consistent
             state["last_attempt_at"] = now
             state["consistent"] = all_census and consistent
-            if not all_census:
-                collection = status(1, f"Complete census unavailable on {len(failures)}/{len(requested)} sources; "
-                                    "independent baseline checks remain active",
-                                    failures or ["No complete census source configured or discovered"])
-            elif not consistent:
-                collection = status(1, "Complete snapshots collected but sources disagree")
-            else:
-                collection = status(0, f"{len(census)} complete zone snapshots collected")
+            collection = collection_status(transfer, census, failures, requested, unavailable, consistent)
             public_transfers = {source[5:] for source in census if source.startswith("axfr:")}
-            full_zone = bool(servers) and targets_complete and set(servers).issubset(public_transfers)
+            selected_complete = (bool(servers) and targets_complete and not missing
+                                 and set(servers).issubset(public_transfers))
+            full_zone = selected_complete and not excluded
             if config["discover_authorities"]:
+                selected_complete = selected_complete and bool(delegation.get("complete"))
                 full_zone = full_zone and bool(delegation.get("complete"))
             baseline_result = baseline_status(state, approval_error or discovery_error, int(time.time()))
             expected, checked = probe["expected"], probe["checked"]
@@ -548,6 +656,9 @@ def poll_external(root, host: str, config: dict) -> dict:
             coverage_details = list(probe.get("excluded", []))[:core.MAX_DETAIL]
             if not targets_complete:
                 coverage_details.append("Target limit exceeded; some discovered endpoints were not queried")
+            if excluded or tolerated or missing:
+                coverage_details.append(f"Transport {transport}: {len(excluded)} excluded, "
+                                        f"{len(tolerated)} redundant endpoints unavailable, {len(missing)} unreachable NS")
             if not full_zone:
                 coverage_details.append("Unknown owner names and unqueried RR types cannot be excluded without complete live transfers")
             if not coverage_complete:
@@ -562,19 +673,26 @@ def poll_external(root, host: str, config: dict) -> dict:
                 + ("complete live census available" if full_zone else "no complete live zone census"),
                 coverage_details, checked=checked, expected=expected, full_zone=full_zone)
             server_results = probe["server_results"]
-            failures_count = sum(int(value.get("failed", 0)) for value in server_results.values())
+            failures_count = sum(int(value.get("failed", 0)) for ip, value in server_results.items()
+                                 if ip not in tolerated)
             covered_servers = sum(int(value.get("checked", 0)) > 0 for value in server_results.values())
+            available = servers and covered_servers + len(tolerated) == len(servers) and targets_complete
             availability = status(
-                2 if failures_count else (0 if servers and covered_servers == len(servers) else 3),
+                2 if failures_count else (0 if available and not missing else 3),
                 f"{covered_servers}/{len(servers)} authoritative endpoints supplied usable answers; "
-                f"{failures_count} failed queries",
+                f"{failures_count} failed queries; {transport}: {len(excluded)} excluded, "
+                f"{len(tolerated)} redundant outages, {len(missing)} NS without eligible transport",
+                [f"No eligible address: {name}" for name in missing] +
+                [f"Redundant endpoint unavailable: {ip}" for ip in tolerated] +
+                [f"Excluded by policy: {ip}" for ip in excluded] +
                 [f"{server}: {value.get('checked', 0)} answers, {value.get('failed', 0)} failures"
                  for server, value in server_results.items()])
             changes = aggregate_changes(state, config, direct, approved)
             integrity = status(changes["state"], changes["summary"], changes["details"])
             if not coverage_complete and integrity["state"] != 2:
                 integrity = status(3, "Baseline integrity only partially checked", integrity["details"])
-            census_replica = census_replication(state, census, full_zone, config, now)
+            can_recheck = full_zone or (selected_complete and "census_mismatch_endpoints" in state)
+            census_replica = census_replication(state, census, can_recheck, config, now)
             if census_replica is not None:
                 replication = status(combine([replication["state"], census_replica["state"]]),
                                      census_replica["summary"],
@@ -590,6 +708,8 @@ def poll_external(root, host: str, config: dict) -> dict:
             inventory = approved or current
             return {
                 "zone": zone, "mode": "external", "ok": True, "observed_at": int(time.time()),
+                "policy": {"transport": transport, "transfer": transfer, "selected": len(servers),
+                           "excluded": len(excluded), "redundant_outages": len(tolerated), "missing_ns": len(missing)},
                 "records": inventory["records"] if inventory else [],
                 "hash": inventory["hash"] if inventory else None,
                 "inventory_source": ("approved_partial_baseline" if approved.get("completeness") == "partial" else "approved_baseline") if approved else ("live_snapshot" if current else "none"),

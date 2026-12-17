@@ -134,6 +134,14 @@ def _payload(data) -> None:
     _timestamp(data.get("observed_at"), "observation timestamp")
     _records(data.get("records"))
     if _modern(data):
+        if "policy" in data:
+            policy = data["policy"]
+            if (not isinstance(policy, dict)
+                    or policy.get("transport") not in ("strict", "ipv4", "ipv6", "best_effort")
+                    or policy.get("transfer") not in ("legacy", "required", "optional", "disabled")):
+                raise ValueError("Invalid DNS policy")
+            for key in ("selected", "excluded", "redundant_outages", "missing_ns"):
+                _integer(policy.get(key), key)
         for kind in KINDS:
             _status(data.get(kind.lower()), kind)
         source = data.get("inventory_source")
@@ -275,6 +283,9 @@ def check_dns_zone_monitor(item, section):
             yield Result(state=State.OK, notice=_safe_text(detail))
     if kind == "Changes":
         yield Metric("dns_zone_changed_rrsets", status["count"])
+    elif kind == "Availability" and "policy" in data:
+        for key in ("selected", "excluded", "redundant_outages", "missing_ns"):
+            yield Metric("dns_zone_" + key, data["policy"][key])
     elif kind == "Resolution":
         yield Metric("dns_zone_queries", status["checked"])
     elif kind == "Coverage":
@@ -290,6 +301,12 @@ def inventory_dns_zone_monitor(section):
         if not data.get("ok") or not _fresh(data.get("observed_at")):
             continue
         if _modern(data):
+            if "policy" in data:
+                yield TableRow(
+                    path=["networking", "dns_zone_policies"],
+                    key_columns={"zone": zone},
+                    inventory_columns=dict(data["policy"]),
+                )
             candidate = data.get("candidate")
             if candidate:
                 for owner, kind, ttl, wire, display in candidate["records"]:

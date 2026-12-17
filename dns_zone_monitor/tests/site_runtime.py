@@ -126,7 +126,11 @@ class SiteRuntimeTests(unittest.TestCase):
                 form = rules._zone()
                 self.assertIn("baseline_approval", form.elements)
                 self.assertFalse(form.elements["allow_partial_baseline"].parameter_form.prefill.value)
-                configuration.update(baseline_approval=token, allow_partial_baseline=True)
+                self.assertIn("transport_policy", form.elements)
+                self.assertIn("transfer_policy", form.elements)
+                configuration.update(baseline_approval=token, allow_partial_baseline=True,
+                                     query_servers=[SERVER, "2001:db8::53"], transport_policy="ipv4",
+                                     transfer_policy="disabled")
                 params = {"zones": [configuration]}
                 command = next(server_calls.commands(params, SimpleNamespace(name=HOST)))
                 decoded = json.loads(list(command.command_arguments)[3])
@@ -137,6 +141,13 @@ class SiteRuntimeTests(unittest.TestCase):
                 self.assertEqual(result["integrity"]["state"], 0)
                 self.assertEqual(result["coverage"]["state"], 1)
                 self.assertEqual(result["hash"], staged["candidate"]["hash"])
+                self.assertEqual(result["collection"]["state"], 0)
+                parsed = check.parse_dns_zone_monitor([[json.dumps(result)]])
+                policy = next(row for row in check.inventory_dns_zone_monitor(parsed)
+                              if tuple(row.path) == ("networking", "dns_zone_policies"))
+                self.assertEqual(policy.inventory_columns["excluded"], 1)
+                metrics = list(check.check_dns_zone_monitor(ZONE + " Availability", parsed))
+                self.assertTrue(any(isinstance(m, Metric) and m.name == "dns_zone_excluded" for m in metrics))
 
     def test_installed_entrypoint_help(self):
         completed = subprocess.run(
@@ -236,7 +247,13 @@ class SiteRuntimeTests(unittest.TestCase):
             self.assertEqual(result_by_kind["Availability"].state, State.OK)
             self.assertEqual(result_by_kind["Baseline"].state, State.OK)
 
-            inventory = list(check.inventory_dns_zone_monitor(parsed))
+            rows = list(check.inventory_dns_zone_monitor(parsed))
+            policies = [row for row in rows if tuple(row.path) == ("networking", "dns_zone_policies")]
+            self.assertEqual(len(policies), 1)
+            self.assertEqual(policies[0].inventory_columns["transport"], "strict")
+            self.assertEqual(policies[0].inventory_columns["transfer"], "legacy")
+            inventory = [row for row in rows if tuple(row.path) == ("networking", "dns_zone_records")]
+            self.assertEqual(len(rows), len(approved_records) + 1)
             self.assertEqual(len(inventory), len(approved_records))
             self.assertTrue(all(isinstance(row, TableRow) for row in inventory))
             self.assertTrue(all(row.inventory_columns["source"] == "approved_baseline" for row in inventory))

@@ -235,7 +235,10 @@ def _probe_one(
         observation.update(
             after=actual, outcome="match" if actual == expected else "changed", evidence=evidence,
         )
-    except (dns.exception.DNSException, OSError, EOFError, ValueError):
+    except (dns.exception.Timeout, OSError):
+        observation["transport_error"] = True
+        observation["error"] = "DNS endpoint unreachable or timed out"
+    except (dns.exception.DNSException, EOFError, ValueError):
         # Exception messages can carry untrusted DNS strings. Keep diagnostics
         # finite and generic; raw packet content never enters service summaries.
         observation["error"] = "Query failed, malformed reply, or authoritative evidence missing"

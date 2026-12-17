@@ -262,3 +262,16 @@ def test_private_or_special_bootstrap_is_rejected(fake, value):
 
 def test_root_hints_match_reviewed_iana_b_root():
     assert delegation.ROOT_HINTS["b.root-servers.net."] == ("170.247.170.2", "2801:1b8:10::b")
+
+
+def test_ipv4_only_walk_preserves_aaaa_lookup(fake):
+    fake.external = True
+    result = delegation.discover_delegation(ZONE, time.monotonic() + 10,
+        transport_policy="ipv4", root_servers=["2001:503:ba3e::2:30", ROOT])
+    assert result["complete"]
+    assert all(":" not in address for address, _, _ in fake.calls)
+    assert any(kind == dns.rdatatype.AAAA for _, _, kind in fake.calls)
+    fake.calls.clear()
+    result = delegation.discover_delegation(ZONE, time.monotonic() + 10,
+        transport_policy="ipv6", root_servers=[ROOT])
+    assert not result["complete"] and not fake.calls

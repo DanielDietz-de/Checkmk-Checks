@@ -234,3 +234,13 @@ def test_output_limit_cannot_hide_critical_wire_evidence(wire_environment, monke
     assert outage["changes"]["state"] == outage["integrity"]["state"] == 2
     with core.locked_state(root, "wire-test", ZONE) as (_, state):
         assert state["approved"]["hash"] == candidate["hash"]
+
+
+def test_real_refusal_across_transfer_policies(wire_environment):
+    core, external, root, authority, config, candidate = wire_environment
+    for policy, expected in (("optional", 0), ("required", 2), ("disabled", 0)):
+        result = external.poll_external(root, "wire-test", dict(config, transfer_policy=policy))
+        assert result["collection"]["state"] == expected, result["collection"]
+        assert result["coverage"]["state"] == 1
+        assert result["integrity"]["state"] == 0
+    assert sum(kind == dns.rdatatype.AXFR for _, kind, _ in authority.queries) == 2

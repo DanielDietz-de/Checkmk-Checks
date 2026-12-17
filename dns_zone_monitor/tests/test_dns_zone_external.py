@@ -526,3 +526,86 @@ def test_delegation_approval_resolves_old_alarm_without_muting_new_changes(tmp_p
     assert stored(root)["approved_delegation"]["hash"] == candidate["hash"]
     install_network(monkeypatch, delegation=failed)
     assert core.poll(root, "monitor", settings)["delegation"]["state"] == 2
+
+
+@pytest.mark.parametrize("transfer,expected", [("required", 2), ("legacy", 1), ("optional", 0), ("disabled", 0)])
+def test_transfer_refusal_keeps_content_alerts(tmp_path, monkeypatch, transfer, expected):
+    root = seed(tmp_path)
+    install_network(monkeypatch, changed=(("www.example.test.", "A"), []))
+    calls = []
+
+    def refuse(source, *args):
+        calls.append(source)
+        raise dns.query.TransferError(dns.rcode.REFUSED)
+
+    monkeypatch.setattr(core, "collect", refuse)
+    result = core.poll(root, "monitor", config(transfer_policy=transfer))
+    assert result["collection"]["state"] == expected
+    assert result["integrity"]["state"] == 2
+    assert result["coverage"]["state"] == 1
+    assert calls == ([] if transfer == "disabled" else ["axfr:192.0.2.53"])
+
+
+@pytest.mark.parametrize("transfer", ["optional", "disabled"])
+def test_failed_explicit_export_is_never_optional(tmp_path, monkeypatch, transfer):
+    root = seed(tmp_path)
+    calls = install_network(monkeypatch)
+    result = core.poll(root, "monitor", config(transfer_policy=transfer, sources=["file:missing"]))
+    assert ("census", "file:missing") in calls
+    assert result["collection"]["state"] == 1
+
+
+def test_ipv4_policy_retains_ipv6_delegation_and_detects_v6_only_ns(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    observed = delegation()
+    addresses = observed["addresses"]["ns.example.test."]
+    addresses.append("2001:db8::53")
+    calls = install_network(monkeypatch, delegation=observed, census=snap())
+    rule = config(discover_authorities=True, transport_policy="ipv4", transfer_policy="required")
+    first = core.poll(root, "monitor", rule)
+    assert first["collection"]["state"] == 0
+    assert first["availability"]["state"] == 0
+    assert first["coverage"]["state"] == 1
+    assert calls[0][1] == ["192.0.2.53"] and len(calls) == 2
+    core.approve_delegation(root, "monitor", ZONE, first["delegation_candidate"]["hash"], 300)
+    addresses[1] = "2001:db8::55"
+    assert core.poll(root, "monitor", rule)["delegation"]["state"] == 2
+    addresses.pop(0)
+    missing = core.poll(root, "monitor", rule)
+    assert missing["availability"]["state"] == missing["coverage"]["state"] == 3
+    assert missing["policy"]["missing_ns"] == 1
+
+
+def test_reject_incompatible_policies():
+    for kwargs in ({"transport_policy": "auto"}, {"transfer_policy": "never"},
+                   {"mode": "zone", "sources": ["axfr:192.0.2.53"], "transfer_policy": "disabled"},
+                   {"transfer_policy": "required", "sources": ["file:only"]}):
+        with pytest.raises(ValueError):
+            config(**kwargs)
+
+
+def test_restricted_transport_can_recover_only_observed_disagreements():
+    state = {}
+    a, b, v6 = "192.0.2.53", "192.0.2.54", "2001:db8::53"
+    records = snap()["records"]
+    rule = config(transport_policy="ipv4")
+    for endpoints in ([a, b], [a, b, v6]):
+        divergent = fake_probe(records, endpoints)
+        divergent["observations"][-1]["after"] = []
+        assert external.probe_replication(state, divergent, rule, 1)["state"] == 1
+        restored = dict(fake_probe(records, [a, b]), restricted=True)
+        assert external.probe_replication(state, restored, rule, 2)["state"] == (3 if v6 in endpoints else 0)
+        assert external.probe_replication(state, fake_probe(records, endpoints), rule, 3)["state"] == 0
+        assert not state
+
+
+def test_restricted_transport_census_can_recover_without_claiming_full_coverage(tmp_path, monkeypatch):
+    root = seed(tmp_path)
+    rule = config(transport_policy="ipv4", query_servers=["192.0.2.53", "192.0.2.54", "2001:db8::53"])
+    snapshots = {"axfr:192.0.2.53": snap(), "axfr:192.0.2.54": snap(BASE.replace("192.0.2.80", "192.0.2.81"))}
+    install_census_network(monkeypatch, snapshots)
+    assert core.poll(root, "monitor", rule)["replication"]["state"] == 1
+    snapshots["axfr:192.0.2.54"] = snap()
+    recovery = core.poll(root, "monitor", rule)
+    assert recovery["replication"]["state"] == recovery["integrity"]["state"] == 0
+    assert recovery["coverage"]["state"] == 1 and not recovery["coverage"]["full_zone"]

@@ -23,6 +23,14 @@ description:
  Baseline describes the approved reference. Coverage distinguishes completed
  known-RRset checks from current whole-zone enumeration.
 
+ In external mode, strict dual stack is the default. IPv4-only and IPv6-only
+ restrict DNS destinations while retaining both A and AAAA record checks.
+ Best effort tolerates whole transport outages only with working opposite-family
+ coverage of the same publicly discovered nameserver. Availability shows exclusions.
+ AXFR defaults to WARN on failure. Required makes failures CRIT. Optional reports
+ unsigned refusal as information. Disabled skips transfers but retains file checks.
+ Coverage still distinguishes known records from complete enumeration.
+
  A failed AXFR cannot turn an observed direct-query difference into UNKNOWN.
  A confirmed difference can remain CRIT even when other queries are incomplete.
  Protected owners take precedence over muted owners and types. Serial-only
