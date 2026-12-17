@@ -282,10 +282,10 @@
   {
     "title": "DNS Zone Monitor",
     "name": "dns_zone_monitor",
-    "description": "Provider-independent external DNS monitoring against an approved local baseline, with direct authoritative probes, parent NS/DS/glue monitoring, independent optional AXFR, explicit coverage and persistent change evidence.",
-    "version": "1.0.1",
+    "description": "Provider-independent external DNS monitoring against an approved local baseline, with direct authoritative probes, parent NS/DS/glue monitoring, independent optional AXFR, explicit coverage and persistent change evidence. Initial authoritative discovery stages complete or partial candidates for explicit Setup approval.",
+    "version": "1.1.0",
     "version_required": "2.4.0p5",
-    "mkp": "dns_zone_monitor/dns_zone_monitor-1.0.1.mkp"
+    "mkp": "dns_zone_monitor/dns_zone_monitor-1.1.0.mkp"
   },
   {
     "title": "Agent Based Docker Monitoring",
@@ -726,6 +726,14 @@
     "version": "1.0.2",
     "version_required": "2.4.0p5",
     "mkp": "switch_port_sync/switch_port_sync-1.0.2.mkp"
+  },
+  {
+    "title": "Synology Active Backup for Microsoft 365",
+    "name": "synology_active_backup_m365",
+    "description": "Monitors Synology Active Backup for Microsoft 365 through an authenticated DSM collector API, with collector health and per-task services.",
+    "version": "1.0.0",
+    "version_required": "2.5.0",
+    "mkp": "synology_active_backup_m365/synology_active_backup_m365-1.0.0.mkp"
   },
   {
     "title": "Tridium Station Monitoring",
