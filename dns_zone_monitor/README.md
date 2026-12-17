@@ -554,8 +554,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `dns_zone_monitor` version `1.1.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
 - Canonical manifest: `dns_zone_monitor/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `dns_zone_monitor-1.0.1.mkp`.
-- Checksum files present: `dns_zone_monitor-1.0.1.mkp.sha256`.
+- Repository MKP artifacts present: `dns_zone_monitor-1.1.0.mkp`.
+- Checksum files present: `dns_zone_monitor-1.1.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
