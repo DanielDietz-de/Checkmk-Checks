@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import tempfile
 import time
@@ -34,10 +35,14 @@ import dns.zone
 MAX_RECORDS = 20000
 MAX_INPUT = 16 * 1024 * 1024
 MAX_STATE = 96 * 1024 * 1024
+# Keep in sync with the agent section parser's MAX_LINE.
+MAX_SECTION_LINE = 20 * 1024 * 1024
 MAX_HISTORY = 30
 MAX_DETAIL = 25
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 SCHEMA = 1
+UI_APPROVAL_MAX_AGE = 86400
+TOKEN = re.compile(r'[a-f0-9]{64}\Z')
 
 
 def encoded(value):
@@ -137,6 +142,10 @@ def locked_state(root, host, zone):
             if snap is not None and (len(snap["records"]) > MAX_RECORDS or
                                      digest(snap["records"]) != snap["hash"]):
                 raise ValueError("Invalid persisted snapshot identity")
+            if snap is not None and snap.get("completeness", "complete") not in ("complete", "partial"):
+                raise ValueError("Invalid persisted reference completeness")
+            if snap is not None and "ui_token" in snap and not TOKEN.fullmatch(snap["ui_token"]):
+                raise ValueError("Invalid persisted approval token")
         for name in ("approved_delegation", "delegation_candidate"):
             saved = state.get(name)
             if saved is not None and digest(saved["data"]) != saved["hash"]:
@@ -298,6 +307,41 @@ def validate_config(raw):
         discovery = entry.setdefault("discover_authorities", True)
         if type(discovery) is not bool:
             raise ValueError("Invalid authority-discovery setting")
+        # Initial discovery is DNS-only by default; CT is an opt-in hint source.
+        from dns_zone_discovery import within
+        origin = dns.name.from_text(entry["zone"])
+        for field, default in (("initial_discovery", True), ("discovery_nsec", True),
+                               ("discovery_ct", False), ("allow_partial_baseline", False)):
+            if type(entry.setdefault(field, default)) is not bool:
+                raise ValueError("Invalid discovery or approval choice: " + field)
+        for field, maximum in (("discovery_names", 128), ("discovery_types", 32), ("dkim_selectors", 32)):
+            values = entry.setdefault(field, [])
+            if (not isinstance(values, list) or len(values) > maximum or
+                    any(not isinstance(v, str) or not v or len(v) > 253 for v in values)):
+                raise ValueError("Invalid discovery list: " + field)
+        names = [within(value, origin) for value in entry["discovery_names"]]
+        if any(name is None for name in names):
+            raise ValueError("Discovery name is outside the configured zone")
+        entry["discovery_names"] = list(dict.fromkeys(names))
+        from dns_zone_probe import NON_ZONE_TYPES, VOLATILE_TYPES
+        kinds = [dns.rdatatype.to_text(dns.rdatatype.from_text(value.upper()))
+                 for value in entry["discovery_types"]]
+        if any(kind in NON_ZONE_TYPES | VOLATILE_TYPES or kind == "TYPE0" for kind in kinds):
+            raise ValueError("Unsupported discovery query type")
+        entry["discovery_types"] = sorted(set(kinds))
+        if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", selector)
+               for selector in entry["dkim_selectors"]):
+            raise ValueError("Invalid DKIM selector")
+        for field in ("baseline_approval", "delegation_approval"):
+            if field in entry and (not isinstance(entry[field], str) or not TOKEN.fullmatch(entry[field])):
+                raise ValueError("Invalid one-time approval token: " + field)
+        for field in ("discovery_request", "reference_file"):
+            if field in entry:
+                identifier(entry[field])
+        if mode == "zone" and any(entry.get(field) for field in ("baseline_approval", "delegation_approval", "discovery_request", "reference_file")):
+            raise ValueError("Setup candidate staging/approval requires external mode; zone mode retains CLI approval")
+        if entry.get("reference_file") and not entry.get("discovery_request"):
+            raise ValueError("A reference import requires a unique discovery request ID")
         if entry.get("key"):
             identifier(entry["key"])
         if isinstance(entry.get("change_state"), str):
@@ -309,6 +353,8 @@ def validate_config(raw):
              1 if mode == "external" else 0, 200000),
             ("query_budget", 45, 5, 300),
             ("collect_budget", 8, 1, 60),
+            ("discovery_budget", 45, 5, 120),
+            ("discovery_limit", 4000, 100, 12000),
             ("change_state", 2 if mode == "external" else 1, 1, 2),
         )
         for field, default, minimum, maximum in bounds:
@@ -460,57 +506,167 @@ def poll(root, host, config, deadline=None):
     return poll_zone(root, host, config, deadline or time.monotonic() + 45)
 
 
-def stage_baseline(root, host, zone, file_id):
-    """Stage a trusted historical export for explicit exact-hash approval.
-
-    The file's age is deliberately irrelevant: it is a desired reference, not
-    evidence about current DNS. Staging never changes the approved baseline.
-    """
+def read_reference(root, zone, file_id):
+    """Load a trusted private master file without applying live-export freshness."""
     data = private_read(private_dir(root / "imports") / (identifier(file_id) + ".zone"),
                         MAX_INPUT)
     current = snapshot(zone, dns.zone.from_text(
         data.decode("utf-8-sig"), origin=zone, relativize=False,
         allow_include=False, allow_directives={"$ORIGIN", "$TTL"}))
+    return dict(current, provenance="trusted-import:" + file_id, completeness="complete")
+
+
+def put_candidate(state, candidate, now):
+    """Freeze a reviewable candidate with an unpredictable single-use token."""
+    item = dict(candidate, staged_at=now, ui_token=secrets.token_hex(32))
+    item.setdefault("completeness", "complete")
+    state["approval_candidate"] = item
+    history_event(state, {"at": now, "event": "baseline-staged", "to": item["hash"],
+                          "provenance": item["provenance"], "completeness": item["completeness"]})
+    return item
+
+
+def stage_baseline(root, host, zone, file_id):
+    """Stage a trusted historical export for explicit exact-hash approval."""
+    current = read_reference(root, zone, file_id)
     now = int(time.time())
     with locked_state(root, host, zone) as (path, state):
-        state["approval_candidate"] = dict(current, staged_at=now,
-                                            provenance="trusted-import:" + file_id)
+        candidate = put_candidate(state, current, now)
+        trim_history(state)
         write_state(path, state)
     return {"hash": current["hash"], "records": len(current["records"]),
-            "provenance": "trusted-import:" + file_id}
+            "provenance": current["provenance"], "ui_token": candidate["ui_token"]}
 
 
-def approve(root, host, zone, expected, max_age):
-    """Approve an exact reviewed reference; never approve query-derived fragments."""
-    with locked_state(root, host, zone) as (path, state):
-        now = int(time.time())
-        candidate = state.get("approval_candidate")
-        if candidate is not None:
-            current = candidate
-            observed_at = candidate["staged_at"]
+def retain_partial_findings(state, previous, current):
+    """Retain unresolved evidence not conclusively covered by the reviewed candidate.
+
+    A partial candidate approves its positive RRsets and the explicit removal of
+    previously monitored RRsets, not arbitrary absent owner/type pairs. Rebase
+    retained findings to the new reference only where that reference has scope.
+    Overflow details are not fully reviewable, so retain their critical marker.
+    """
+    def groups(snapshot):
+        result = {}
+        for owner, kind, ttl, wire, display in (snapshot or {}).get("records", []):
+            result.setdefault((owner, kind), []).append([ttl, wire, display])
+        return result
+
+    old, new = groups(previous), groups(current)
+    reviewed = old.keys() | new.keys()
+
+    def retain(change):
+        key = (change["owner"], change["type"])
+        if key not in reviewed:
+            return dict(change)
+        expected = new.get(key, [])
+        after_types = change.get("after_types")
+        if after_types and set(after_types) != {key[1]}:
+            # An alias substitution is reviewed only if the alias itself is
+            # included in the candidate and the original RRset was removed.
+            if not expected and len(after_types) == 1:
+                alias_key = (key[0], after_types[0])
+                if alias_key in new and change["after"] == new[alias_key]:
+                    return None
+            return dict(change, before=expected, before_types=[key[1]] if expected else [])
+        if expected == change["after"]:
+            return None
+        return dict(change, before=expected)
+
+    probes = state.get("probe_findings", {})
+    for key, finding in list(probes.items()):
+        changed = retain(finding["change"])
+        if changed is None:
+            probes.pop(key)
         else:
-            current = state["current"]
-            observed_at = state.get("observed_at", 0)
-            if not state.get("consistent") or not state.get("last_attempt_ok"):
-                raise ValueError("Approval requires a complete consistent observation")
-        if (current is None or current["hash"] != expected or
-                digest(current["records"]) != expected or
-                not 0 <= now - observed_at <= max_age):
-            raise ValueError("Approval requires the exact recent reviewed candidate")
-        previous = state["approved"]["hash"] if state["approved"] else None
-        state["approved"] = {"hash": expected, "records": current["records"],
-                             "approved_at": now,
-                             "provenance": current.get("provenance", "complete-zone-observation")}
-        state.pop("approval_candidate", None)
+            probes[key] = dict(finding, change=changed)
+    state["probe_findings"] = probes
+
+    snapshots = state.get("snapshot_findings", {})
+    for source, item in list(snapshots.items()):
+        changes = [kept for change in item["changes"] if (kept := retain(change)) is not None]
+        count = item.get("total_count", len(item["changes"])) - (len(item["changes"]) - len(changes))
+        if not changes and not item.get("overflow"):
+            snapshots.pop(source)
+        else:
+            snapshots[source] = dict(item, changes=changes, total_count=count, hash=digest(changes))
+    state["snapshot_findings"] = snapshots
+    if state.get("probe_overflow"):
+        # A new partial scope cannot prove that all omitted historical
+        # findings were reviewed, even if its own direct pass is complete.
+        state["probe_overflow"]["requires_complete_reference"] = True
+
+
+def approve_locked(state, expected, max_age, now, *, allow_partial=False, ui_token=None):
+    """Commit exactly the reviewed candidate under the existing state lock."""
+    candidate = state.get("approval_candidate")
+    if candidate is not None:
+        current = candidate
+        observed_at = candidate["staged_at"]
+    else:
+        if ui_token is not None:
+            raise ValueError("A web approval requires a staged candidate")
+        current = state["current"]
+        observed_at = state.get("observed_at", 0)
+        if not state.get("consistent") or not state.get("last_attempt_ok"):
+            raise ValueError("Approval requires a complete consistent observation")
+    if (current is None or current["hash"] != expected or
+            digest(current["records"]) != expected or
+            not 0 <= now - observed_at <= max_age or
+            (ui_token is not None and current.get("ui_token") != ui_token)):
+        raise ValueError("Approval requires the exact recent reviewed candidate")
+    completeness = current.get("completeness", "complete")
+    previous = state["approved"]
+    if completeness not in ("complete", "partial"):
+        raise ValueError("Unknown reference completeness")
+    if completeness == "partial" and current.get("discovery", {}).get("conflicting_pairs"):
+        raise ValueError("Disputed discovery answers must be resolved or replaced by a trusted complete import before approval")
+    if completeness == "partial" and (not allow_partial or
+            (previous and previous.get("completeness", "complete") == "complete")):
+        raise ValueError("Partial approval requires explicit consent and cannot downgrade a complete reference")
+    state["approved"] = {"hash": expected, "records": current["records"], "approved_at": now,
+                         "provenance": current.get("provenance", "complete-zone-observation"),
+                         "completeness": completeness}
+    if "discovery" in current:
+        state["approved"]["discovery"] = current["discovery"]
+    if current.get("ui_token"):
+        state["baseline_ui_consumed"] = current["ui_token"]
+    state.pop("approval_candidate", None)
+    if completeness == "partial":
+        retain_partial_findings(state, previous, current)
+    else:
         state["probe_findings"] = {}
         state.pop("probe_overflow", None)
         state.pop("census_overflow", None)
         state["snapshot_findings"] = {}
-        state.pop("probe_signature", None)
-        state["history"].append({"at": now, "event": "approval", "from": previous,
-                                 "to": expected, "provenance": state["approved"]["provenance"]})
-        trim_history(state)
+    state.pop("probe_signature", None)
+    history_event(state, {"at": now, "event": "approval", "from": previous["hash"] if previous else None,
+                          "to": expected, "provenance": state["approved"]["provenance"],
+                          "completeness": completeness, "via": "setup" if ui_token else "cli"})
+    trim_history(state)
+
+
+def approve(root, host, zone, expected, max_age, *, allow_partial=False):
+    """Approve a reviewed reference; partial references need explicit consent."""
+    with locked_state(root, host, zone) as (path, state):
+        approve_locked(state, expected, max_age, int(time.time()), allow_partial=allow_partial)
         write_state(path, state)
+
+
+def apply_setup_baseline(state, config, now):
+    """Consume only the currently staged token, never a standing approval flag."""
+    token = config.get("baseline_approval")
+    if not token or token == state.get("baseline_ui_consumed"):
+        return None
+    candidate = state.get("approval_candidate")
+    if not candidate or candidate.get("ui_token") != token:
+        return "Baseline approval code does not match the current candidate"
+    try:
+        approve_locked(state, candidate["hash"], UI_APPROVAL_MAX_AGE, now,
+                       allow_partial=config["allow_partial_baseline"], ui_token=token)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def history_event(state, event):
@@ -526,34 +682,62 @@ def trim_history(state):
         state["history"].pop(0)
 
 
+def approve_delegation_locked(state, expected, max_age, now, *, ui_token=None):
+    """Approve exact complete parent evidence under the existing state lock."""
+    candidate = state.get("delegation_candidate")
+    if (not candidate or candidate["hash"] != expected or
+            digest(candidate["data"]) != expected or
+            not 0 <= now - candidate["observed_at"] <= max_age or
+            not state.get("delegation_last_complete") or
+            (ui_token is not None and candidate.get("ui_token") != ui_token)):
+        raise ValueError("Delegation approval requires exact recent complete evidence")
+    previous = state.get("approved_delegation", {}).get("hash")
+    state["approved_delegation"] = dict(candidate, approved_at=now)
+    if candidate.get("ui_token"):
+        state["delegation_ui_consumed"] = candidate["ui_token"]
+    state.pop("delegation_pending", None)
+    history_event(state, {"at": now, "event": "delegation-approval", "from": previous,
+                          "to": expected, "via": "setup" if ui_token else "cli"})
+    trim_history(state)
+
+
 def approve_delegation(root, host, zone, expected, max_age):
     """Separately approve exact complete parent NS/DS/glue and address evidence."""
     with locked_state(root, host, zone) as (path, state):
-        now = int(time.time())
-        candidate = state.get("delegation_candidate")
-        if (not candidate or candidate["hash"] != expected or
-                digest(candidate["data"]) != expected or
-                not 0 <= now - candidate["observed_at"] <= max_age or
-                not state.get("delegation_last_complete")):
-            raise ValueError("Delegation approval requires exact recent complete evidence")
-        previous = state.get("approved_delegation", {}).get("hash")
-        state["approved_delegation"] = dict(candidate, approved_at=now)
-        # Approval resolves this evidence even if the next discovery is incomplete.
-        state.pop("delegation_pending", None)
-        state["history"].append({"at": now, "event": "delegation-approval",
-                                 "from": previous, "to": expected})
-        trim_history(state)
+        approve_delegation_locked(state, expected, max_age, int(time.time()))
         write_state(path, state)
+
+
+def apply_setup_delegation(state, config, now):
+    """Reject expired, divergent, or replayed delegation approval requests."""
+    token = config.get("delegation_approval")
+    if not token or token == state.get("delegation_ui_consumed"):
+        return None
+    candidate = state.get("delegation_candidate")
+    if not candidate or candidate.get("ui_token") != token:
+        return "Delegation approval code does not match the current candidate"
+    try:
+        approve_delegation_locked(state, candidate["hash"], 300, now, ui_token=token)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def emission(result, limit):
     """Bound inventory output without concealing independently proven alarms."""
+    # The aggregate invocation budget can exceed a single parser line,
+    # especially when two independently valid snapshots are included.
+    limit = min(limit, MAX_SECTION_LINE)
     data = encoded(result)
     if len(data) <= limit:
         return data
     if result.get("mode") == "external" and result.get("ok"):
         compact = dict(result, records=[], hash=None,
                        inventory_source="none", inventory_observed_at=None)
+        if compact.pop("candidate", None):
+            compact["baseline"] = dict(compact["baseline"], details=[
+                line for line in compact["baseline"].get("details", []) if "Setup approval code:" not in line
+            ] + ["Candidate inventory exceeds output budget; review and approve via CLI instead"])
         compact["collection"] = {
             "state": 2, "summary": "Inventory output exceeds per-zone budget; DNS checks remain active",
             "details": ["Distribute large inventories over multiple Checkmk hosts"],
@@ -561,6 +745,10 @@ def emission(result, limit):
         data = encoded(compact)
         if len(data) <= limit:
             return data
+        if compact.pop("delegation_candidate", None):
+            compact["delegation"] = dict(compact["delegation"], details=[
+                line for line in compact["delegation"].get("details", []) if "Setup delegation approval code:" not in line
+            ] + ["Delegation candidate exceeds output budget; review and approve via CLI instead"])
         for key in ("integrity", "changes", "replication", "resolution", "availability",
                     "delegation", "coverage", "baseline"):
             compact[key] = dict(compact[key], details=[])
@@ -582,6 +770,7 @@ def main():
     parser.add_argument("--file")
     parser.add_argument("--hash")
     parser.add_argument("--max-age", type=int, default=300)
+    parser.add_argument("--allow-partial", action="store_true", help="Explicitly accept a partial discovered reference; cannot downgrade a complete reference")
     args = parser.parse_args()
     host = identifier(args.host)
     root = private_dir(Path(os.environ["OMD_ROOT"]) / "var/check_mk/dns_zone_monitor")
@@ -598,7 +787,7 @@ def main():
         if not args.hash or not re.fullmatch(r"[a-f0-9]{64}", args.hash) or not 1 <= args.max_age <= 3600:
             parser.error("Provide an exact SHA-256 hash and age between 1 and 3600 seconds")
         if args.approve:
-            approve(root, host, zone_name(args.approve), args.hash, args.max_age)
+            approve(root, host, zone_name(args.approve), args.hash, args.max_age, allow_partial=args.allow_partial)
             print("Baseline approved")
         else:
             approve_delegation(root, host, zone_name(args.approve_delegation), args.hash, args.max_age)
