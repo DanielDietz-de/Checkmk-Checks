@@ -110,7 +110,7 @@ zone.
 | Monitoring mode | `external`: direct reference checks continue independently of full collection. `zone` selects the original transfer/import-first workflow. |
 | Discover public authoritative servers and delegation | Enabled. Disable for private DNS zones and supply explicit query-server IPs. |
 | Pinned authoritative server IP addresses | Optional list of up to 16 literal IPv4/IPv6 addresses, independent of AXFR. |
-| Optional complete zone sources | Up to 8 distinct `axfr:IP` or `file:export-id` values. If omitted in external mode, the collector tries AXFR at discovered/pinned targets, subject to its transfer bound. |
+| Optional complete zone sources | Up to 8 distinct `axfr:IP` or `file:export-id` values. If omitted in external mode with transfers enabled, the collector tries AXFR at discovered/pinned targets, subject to its transfer bound. |
 | TSIG key file ID | Optional reference to a private key file. Contains no secret. Used for explicitly configured AXFR sources. |
 | State for detected DNS content changes | CRIT for external monitoring. WARN is selectable. |
 | Protected owner patterns | Changes always CRIT; protection takes precedence over muting. |
@@ -159,6 +159,50 @@ freshness limit: increasing the datasource timeout alone does not make old
 observations fresh. Choose the polling interval through normal Checkmk service
 scheduling; do not set it longer than the observation-freshness policy without
 accounting for the resulting stale-data state.
+
+## Per-zone transport and AXFR policies (1.2.0)
+
+Use **External DNS** for these options. Omitting both fields keeps the 1.1.0
+defaults, service identities, approvals and state. No reapproval is needed.
+Complete zone collection mode retains its original mandatory input contract
+and rejects non-default settings. Remove the new rule fields before downgrading.
+
+**DNS transport policy** selects destination addresses throughout public DNS
+discovery, direct comparisons, record discovery and AXFR. It never removes A,
+AAAA, glue or other records from the reference or delegated address comparison.
+The optional HTTPS CT lookup is separate from the DNS transport selection.
+
+| Setup choice | Behavior |
+|---|---|
+| Dual Stack - Strict (default) | Check all selected endpoints. Direct failures alert. |
+| IPv4 only / IPv6 only | Use only the selected family. A known NS with exclusively excluded addresses leaves checks incomplete. |
+| Dual Stack - Best effort | Attempt both. Tolerate a wholly unreachable endpoint only when complete public delegation maps every affected NS to a fully responding opposite-family endpoint. Unmapped pins, invalid answers, partial failures and budget exhaustion still matter. |
+
+For a public split-DNS zone on an IPv4-only site choose **IPv4 only** and
+keep public discovery enabled. Leave internal resolver IPs out of the rule.
+Permit direct outbound UDP/TCP 53 from that site. Verify an AAAA value against
+your public zone data before approval. The check cannot assess connectivity
+from the excluded family. Skipped transports do not clear retained differences.
+
+**Zone transfer policy** controls Collection separately from direct probes.
+
+| Setup choice | Behavior |
+|---|---|
+| Default (legacy) | Unavailable transfers warn. |
+| Required | Missing, failed or inconsistent requested transfers are CRIT. Supply explicit AXFR sources or leave sources empty for automatic selection. |
+| Optional | An unsigned REFUSED response, connection refusal or timeout is informational. Invalid transfers, credential problems and failed local imports still warn. |
+| Disabled | Never request AXFR, including explicit targets. Configured file imports and direct queries remain active. |
+
+Explicit AXFR IPs remain direct targets subject to the transport policy.
+A required explicit transfer excluded by address family fails. Optional
+transfer status cannot suppress a direct change. Coverage continues to distinguish
+known records from full live enumeration. A partial baseline remains WARN.
+For best effort the expected count excludes only proven redundant outages.
+Availability reports selected and excluded endpoints, redundant outages and
+NS names without an eligible address. See inventory `networking.dns_zone_policies`
+and metrics `dns_zone_selected`, `dns_zone_excluded`, `dns_zone_redundant_outages`,
+`dns_zone_missing_ns`. A successful Collection with AXFR disabled does not
+indicate that a whole zone was transferred.
 
 ## First discovery and approval entirely in Checkmk Setup
 
@@ -349,7 +393,7 @@ services named `DNS Zone <absolute-zone-name> <kind>`:
 
 | Kind | What it establishes |
 |---|---|
-| Collection | Availability of complete AXFR/live-import evidence. A failed optional transfer is WARN and does not stop independent content checks. |
+| Collection | Availability of complete AXFR/live-import evidence. A failed transfer defaults to WARN and does not stop independent content checks. |
 | Integrity | Approved-reference integrity based on direct answers and available full-snapshot evidence. A known CRIT finding is preserved despite other missing evidence. |
 | Changes | Source-specific observed differences, including retained unresolved findings. |
 | Replication | Consistency of available authoritative answers; a single endpoint cannot prove cross-server consistency. |
@@ -359,7 +403,7 @@ services named `DNS Zone <absolute-zone-name> <kind>`:
 | Coverage | Completed/expected known-RRset queries, exclusions and whether complete live enumeration is available. |
 | Baseline | Availability, identity and provenance of the persistent approved DNS reference. |
 
-With a healthy approved reference but refused AXFR, Integrity and Resolution
+With default policies, a healthy approved reference and refused AXFR, Integrity and Resolution
 can report successful known-record checks while Collection and Coverage warn
 about missing full-zone enumeration. A changed known MX, A, TXT or other RRset
 still raises CRIT by default in that situation. Without an approved baseline,
@@ -552,7 +596,7 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `dns_zone_monitor` version `1.1.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
+- Canonical package: `dns_zone_monitor` version `1.2.0`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
 - Canonical manifest: `dns_zone_monitor/src/info`; it declares 11 packaged files.
 - Repository MKP artifacts present: `dns_zone_monitor-1.1.0.mkp`.
 - Checksum files present: `dns_zone_monitor-1.1.0.mkp.sha256`.

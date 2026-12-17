@@ -124,6 +124,16 @@ def _has_negative_soa(reply: dns.message.Message, current: dns.name.Name) -> boo
     )
 
 
+def transport_allowed(address: str, policy: str) -> bool:
+    """Restrict destinations only. Never filter DNS record content or glue."""
+    ip = ipaddress.ip_address(address)
+    if policy in ("strict", "best_effort"):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return False
+    return policy == ("ipv4" if ip.version == 4 else "ipv6")
+
+
 class _Walker:
     """A single bounded discovery transaction with an in-memory lookup cache."""
 
@@ -132,6 +142,7 @@ class _Walker:
         self.deadline = deadline
         self.timeout = timeout
         self.roots = roots
+        self.transport_policy = "strict"
         self.queries = 0
         self.cache: dict[str, tuple[list[str], bool]] = {}
         self.active: set[str] = set()
@@ -147,6 +158,8 @@ class _Walker:
               rdtype: dns.rdatatype.RdataType) -> dns.message.Message:
         """Issue an RD=0 UDP query with bounded TCP fallback and exact matching."""
         address = _public_ip(address)
+        if not transport_allowed(address, self.transport_policy):
+            raise DiscoveryError("Destination excluded by transport policy")
         remaining = self.deadline - time.monotonic()
         if remaining <= 0 or self.queries >= MAX_QUERIES:
             raise DiscoveryError("Delegation query/time budget exhausted")
@@ -319,6 +332,7 @@ class _Walker:
 
 
 def discover_delegation(zone: str, deadline: float, *, query_timeout: float = 2.0,
+                        transport_policy: str = "strict",
                         root_servers: tuple[str, ...] | list[str] | None = None) -> dict[str, Any]:
     """Observe a public zone's current parent delegation within a monotonic budget.
 
@@ -353,6 +367,7 @@ def discover_delegation(zone: str, deadline: float, *, query_timeout: float = 2.
                 raise DiscoveryError("Duplicate bootstrap root address")
             roots = {f"bootstrap-{index}": (value,) for index, value in enumerate(values)}
         walker = _Walker(deadline, float(query_timeout), roots)
+        walker.transport_policy = transport_policy
         parent, servers, seed_address, seed = walker.parent(target)
         result["parent_names"] = sorted(servers)
         result["parent_total"] = len(servers)

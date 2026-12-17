@@ -250,3 +250,17 @@ def test_combined_large_reference_and_candidate_compacted_before_parser(check):
     assert parsed["example.test."]["inventory_source"] == "none"
     assert parsed["example.test."].get("candidate") is None
     assert not any("Setup approval code:" in line for line in parsed["example.test."]["baseline"]["details"])
+
+
+def test_policy_inventory_and_metrics(check):
+    data = payload()
+    data["policy"] = dict(transport="ipv4", transfer="disabled", selected=3, excluded=3,
+                          redundant_outages=0, missing_ns=0)
+    parsed = section(check, data)
+    row = next(check.inventory_dns_zone_monitor(parsed))
+    assert row.inventory_columns == data["policy"]
+    results = list(check.check_dns_zone_monitor("example.test. Availability", parsed))
+    assert ("dns_zone_excluded", 3) in [result.args for result in results]
+    data["policy"]["excluded"] = -1
+    with pytest.raises(ValueError):
+        section(check, data)
