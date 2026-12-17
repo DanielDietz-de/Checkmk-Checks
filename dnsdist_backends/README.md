@@ -95,8 +95,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `dnsdist_backends` version `1.0.0`; minimum Checkmk version `2.4.0p34`; maximum asserted version: 2.5.99.
 - Canonical manifest: `dnsdist_backends/src/info`; it declares 7 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `dnsdist_backends-1.0.0.mkp`.
+- Checksum files present: `dnsdist_backends-1.0.0.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
