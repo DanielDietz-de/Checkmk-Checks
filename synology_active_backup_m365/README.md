@@ -114,11 +114,11 @@ Use the certificate DNS name, an issuer trusted by the site and an interactive s
 ```bash
 url=https://backup-monitor.example.org/api/v1
 ca=/path/to/trusted-ca.pem
-curl --noproxy '*' --cacert "$ca" -sS -o /dev/null -w '%{http_code}\\n' "$url/status"
+curl --noproxy '*' --cacert "$ca" -sS -o /dev/null -w '%{http_code}\n' "$url/status"
 read -rsp 'Collector token: ' collector_token
 echo
 fetch_status() {
-  printf 'Authorization: Bearer %s\\n' "$collector_token" |
+  printf 'Authorization: Bearer %s\n' "$collector_token" |
     curl --noproxy '*' --max-time 15 --cacert "$ca" -fsS -H @- "$url/$1"
 }
 fetch_status ping | jq -e '.ok == true'

@@ -201,13 +201,23 @@ def test_unclassified_error_and_invalid_data_flag(plugins, data):
     assert "UNKNOWN" in states(plugins, data)
 
 
-def test_reflected_credential(plugins, data, monkeypatch):
+@pytest.mark.parametrize("secret", ["reflected-value", 'test"quoted', "test\\backslash"])
+@pytest.mark.parametrize("as_key", [False, True])
+def test_reflected_credential(plugins, data, monkeypatch, secret, as_key):
     agent = plugins[1]
     opener = Mock()
     monkeypatch.setattr(agent.urllib.request, "build_opener", lambda *args: opener)
     response = Mock(status=200)
-    data["jobs"][0]["job_name"] = "reflected-value"
+    if as_key:
+        data["jobs"][0]["info"] = [{"prefix-" + secret: "value"}]
+    else:
+        data["jobs"][0]["job_name"] = "prefix-" + secret
     response.read.return_value = json.dumps(data).encode()
     opener.open.return_value = nullcontext(response)
     with pytest.raises(RuntimeError, match="credential"):
-        agent._fetch("example.invalid", 443, "reflected-value", 1)
+        agent._fetch("example.invalid", 443, secret, 1)
+
+
+def test_readme_header_uses_line_terminator():
+    readme = (ROOT / "README.md").read_text()
+    assert r"printf 'Authorization: Bearer %s\n'" in readme

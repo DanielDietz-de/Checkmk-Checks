@@ -92,6 +92,18 @@ def _validate_payload(payload: object) -> Mapping[str, object]:
     return payload
 
 
+def _contains_credential(value: object, token: str) -> bool:
+    """Check decoded JSON values and keys before any data reaches the section."""
+    if isinstance(value, str):
+        return token in value
+    if isinstance(value, dict):
+        return any(token in key or _contains_credential(item, token)
+                   for key, item in value.items())
+    if isinstance(value, list):
+        return any(_contains_credential(item, token) for item in value)
+    return False
+
+
 def _fetch(host: str, port: int, token: str, timeout: float, *,
            ca_file: str | None = None, protected_http: bool = False) -> Mapping[str, object]:
     if not token.isascii() or not token.isprintable() or not token.strip():
@@ -149,7 +161,7 @@ def _fetch(host: str, port: int, token: str, timeout: float, *,
         raise RuntimeError(f"Collector returned invalid UTF-8 JSON: {exc}") from exc
 
     validated = _validate_payload(payload)
-    if token in json.dumps(validated, ensure_ascii=False):
+    if _contains_credential(validated, token):
         raise RuntimeError("Collector response contains the API credential")
     return validated
 
