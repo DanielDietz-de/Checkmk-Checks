@@ -30,6 +30,7 @@ from cmk.agent_based.v2 import (
     State,
     StringTable,
     check_levels,
+    render,
 )
 
 Section = Mapping[str, Any]
@@ -133,7 +134,7 @@ def _m365_collection_errors(section: Section, health: Mapping[str, Any]) -> list
 
     errors = _string_list(health.get("collector_errors"))
     errors.extend(_string_list(section.get("errors")))
-    return [error for error in errors if error.lower().startswith("m365 ")]
+    return sorted({error for error in errors if error.lower().startswith("m365 ")})
 
 
 def _task_id(job: Job) -> str:
@@ -231,15 +232,13 @@ def _health_check(section: Section, params: Mapping[str, object]) -> CheckResult
             max(0.0, time.time() - collected),
             levels_upper=params.get("collector_age_upper", ("fixed", (900.0, 1800.0))),
             metric_name="synology_m365_collector_age",
+            render_func=render.timespan,
             label="Collector age",
             boundaries=(0.0, None),
         )
 
     jobs = _m365_jobs(section)
     ids = [_task_id(job) for job in jobs]
-    if "" in ids or len(ids) != len(set(ids)):
-        yield Result(state=State.UNKNOWN, summary="Invalid or duplicate M365 task ID")
-        return
     if "expected_tasks" in params:
         expected = [item.strip() for item in str(params["expected_tasks"]).split(",")]
         if not all(_task_id({"task_id": item}) for item in expected):
@@ -249,6 +248,9 @@ def _health_check(section: Section, params: Mapping[str, object]) -> CheckResult
         if missing:
             yield Result(state=State.CRIT, summary="Missing expected tasks: " + ", ".join(missing)[:500])
             return
+    if "" in ids or len(ids) != len(set(ids)):
+        yield Result(state=State.UNKNOWN, summary="Invalid or duplicate M365 task ID")
+        return
     if not jobs:
         yield Result(state=State.WARN, summary="Microsoft 365 source available, but no jobs found")
         return
@@ -256,7 +258,7 @@ def _health_check(section: Section, params: Mapping[str, object]) -> CheckResult
     unrelated_missing = [product for product in db_missing if product.lower() != "m365"]
     all_errors = _string_list(health.get("collector_errors")) + _string_list(section.get("errors"))
     unrelated_errors = [
-        error for error in all_errors if not error.lower().startswith("m365 ")
+        error for error in all_errors if error.lower().startswith(("abb ", "hyperbackup "))
     ]
     details: list[str] = []
     if unrelated_missing:
@@ -274,9 +276,9 @@ def _health_check(section: Section, params: Mapping[str, object]) -> CheckResult
     if type(health.get("ok")) is not bool:
         state = State.UNKNOWN
         summary = "Invalid collector health flag"
-    elif health.get("ok") is False and not (unrelated_missing or unrelated_errors):
+    elif len(unrelated_errors) < len(all_errors) or (health.get("ok") is False and not (unrelated_missing or unrelated_errors)):
         state = State.WARN
-        summary = "Microsoft 365 source healthy, but global collector health is false for an unclassified reason"
+        summary = "Collector health requires investigation (unclassified error)"
 
     if details:
         yield Result(state=state, summary=summary, details="\n".join(details))
@@ -308,9 +310,9 @@ def _job_check(item: str, params: Mapping[str, object], section: Section) -> Che
         status = 10
     state = _STATUS_STATE.get(status, State.UNKNOWN)
     status_name = _STATUS_NAME.get(status, f"Unmapped ({status})")
-    job_name = str(job.get("job_name", "")).strip() or "unnamed/redacted"
-    raw_status = str(job.get("raw_status", "")).strip()
-    error_code = str(job.get("error_code", "")).strip()
+    job_name = " ".join(str(job.get("job_name", "")).split())[:160] or "unnamed/redacted"
+    raw_status = " ".join(str(job.get("raw_status", "")).split())[:64]
+    error_code = " ".join(str(job.get("error_code", "")).split())[:64]
 
     summary = f"{job_name}: {status_name}"
     if raw_status:
@@ -343,6 +345,7 @@ def _job_check(item: str, params: Mapping[str, object], section: Section) -> Che
             max(last_success_age, time.time() - success),
             levels_upper=params.get("last_success_age_upper", _DEFAULT_LAST_SUCCESS_LEVELS),
             metric_name="synology_m365_last_success_age",
+            render_func=render.timespan,
             label="Last successful backup age",
             boundaries=(0.0, None),
         )
@@ -361,6 +364,7 @@ def _job_check(item: str, params: Mapping[str, object], section: Section) -> Che
                 max(0.0, time.time() - start),
                 levels_upper=params.get("runtime_upper", ("fixed", (43200.0, 86400.0))),
                 metric_name="synology_m365_runtime",
+                render_func=render.timespan,
                 label="Running for",
                 boundaries=(0.0, None),
             )
@@ -371,7 +375,9 @@ def _job_check(item: str, params: Mapping[str, object], section: Section) -> Che
     if transferred is not None:
         yield Metric("synology_m365_transferred_size", transferred)
 
-    if job.get("has_data") is False:
+    if type(job.get("has_data")) is not bool:
+        yield Result(state=State.UNKNOWN, summary="Missing or invalid task data flag")
+    elif not job["has_data"]:
         yield Result(state=State.WARN, summary="Collector marks this backup task as having no data")
 
 

@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import sys
+from contextlib import nullcontext
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,7 @@ def plugins(monkeypatch):
     stub = SimpleNamespace(AgentSection=SimpleNamespace, CheckPlugin=SimpleNamespace,
         CheckResult=list, DiscoveryResult=list, Metric=lambda *args: args, Result=SimpleNamespace,
         Service=SimpleNamespace, State=SimpleNamespace(OK="OK", WARN="WARN", CRIT="CRIT", UNKNOWN="UNKNOWN"),
-        StringTable=list, check_levels=levels, parser_add_secret_option=Mock(),
+        StringTable=list, render=SimpleNamespace(timespan=str), check_levels=levels, parser_add_secret_option=Mock(),
         resolve_secret_option=Mock(), HostConfig=object, SpecialAgentCommand=SimpleNamespace,
         SpecialAgentConfig=SimpleNamespace, noop_parser=Mock())
     for name in ("cmk.agent_based.v2", "cmk.password_store.v1_unstable", "cmk.server_side_calls.v1"):
@@ -171,8 +172,6 @@ def test_transport(plugins, monkeypatch, data):
             agent._fetch("example.invalid", 443, "dummy", 1)
     opener.open.side_effect = None
     response = Mock(status=200)
-    opener.open.return_value = SimpleNamespace()
-    from contextlib import nullcontext
     for raw in (b"{}", b"invalid", b"x" * (agent.MAX_RESPONSE_BYTES + 1)):
         response.read.return_value = raw
         opener.open.return_value = nullcontext(response)
@@ -193,3 +192,22 @@ def test_password_reference(plugins):
     params.update(ca_file="/etc/test.pem", protected_http=True)
     with pytest.raises(ValueError):
         next(plugins[2]._agent_arguments(params, None))
+
+
+def test_unclassified_error_and_invalid_data_flag(plugins, data):
+    data["health"].update(ok=False, collector_errors=["unclassified"])
+    assert "WARN" in states(plugins, data, "Health")
+    del data["jobs"][0]["has_data"]
+    assert "UNKNOWN" in states(plugins, data)
+
+
+def test_reflected_credential(plugins, data, monkeypatch):
+    agent = plugins[1]
+    opener = Mock()
+    monkeypatch.setattr(agent.urllib.request, "build_opener", lambda *args: opener)
+    response = Mock(status=200)
+    data["jobs"][0]["job_name"] = "reflected-value"
+    response.read.return_value = json.dumps(data).encode()
+    opener.open.return_value = nullcontext(response)
+    with pytest.raises(RuntimeError, match="credential"):
+        agent._fetch("example.invalid", 443, "reflected-value", 1)

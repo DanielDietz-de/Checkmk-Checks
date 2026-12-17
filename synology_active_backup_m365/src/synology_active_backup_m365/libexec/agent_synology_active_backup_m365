@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import ipaddress
 import json
 import re
@@ -147,7 +148,10 @@ def _fetch(host: str, port: int, token: str, timeout: float, *,
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Collector returned invalid UTF-8 JSON: {exc}") from exc
 
-    return _validate_payload(payload)
+    validated = _validate_payload(payload)
+    if token in json.dumps(validated, ensure_ascii=False):
+        raise RuntimeError("Collector response contains the API credential")
+    return validated
 
 
 def main() -> int:
@@ -165,7 +169,7 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    except (OSError, RecursionError, KeyError):
+    except (OSError, RecursionError, KeyError, http.client.HTTPException):
         print("ERROR: Collector or credential access failed", file=sys.stderr)
         return 2
 
