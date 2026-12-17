@@ -286,6 +286,15 @@ def apply_probes(state: dict, probe: dict, config: dict, now: int, approved: dic
                   details, checked=probe["checked"])
 
 
+def remember_disagreement(state, kind, endpoints):
+    """Bound the union of participants until each has been rechecked."""
+    key = kind + "_mismatch_endpoints"
+    if key not in state and kind + "_mismatch_since" in state:
+        return  # Pre-upgrade timers lack endpoint evidence.
+    involved = set(state.get(key, ())) | set(endpoints)
+    state[key] = sorted(involved) if len(involved) <= MAX_TARGETS else ["untracked"]
+
+
 def probe_replication(state: dict, probe: dict, config: dict, now: int) -> dict:
     """Compare actual public answers across targets, independently of the baseline."""
     by_rrset = {}
@@ -295,16 +304,21 @@ def probe_replication(state: dict, probe: dict, config: dict, now: int) -> dict:
                 (observation["server"], core.digest(observation["after"])))
     differing = [key for key, values in by_rrset.items() if len({value[1] for value in values}) > 1]
     if differing:
+        remember_disagreement(state, "query", (ip for key in differing for ip, _ in by_rrset[key]))
         since = state.setdefault("query_mismatch_since", now)
         level = 1 if now - since < config["replication_grace"] else 2
         return status(level, f"{len(differing)} known RRsets differ between authoritative endpoints",
                       [f"{owner} {kind}" for owner, kind in differing[:core.MAX_DETAIL]])
     if not probe["complete"]:
         return status(3, "Replication cannot be fully assessed because some queries failed or were not run")
-    if probe.get("restricted") and "query_mismatch_since" in state:
+    verified = {ip for ip, stats in probe["server_results"].items() if stats["checked"]}
+    prior = state.get("query_mismatch_endpoints")
+    if "query_mismatch_since" in state and (
+            (prior is None and probe.get("restricted")) or (prior and not verified.issuperset(prior))):
         return status(3, "Earlier endpoint disagreement cannot be rechecked across all transports")
     state.pop("query_mismatch_since", None)
-    if sum(bool(stats["checked"]) for stats in probe["server_results"].values()) < 2:
+    state.pop("query_mismatch_endpoints", None)
+    if len(verified) < 2:
         return status(1, "Only one authoritative endpoint; cross-server consistency not tested")
     return status(0, "All queried authoritative endpoints agree on known RRsets")
 
@@ -316,14 +330,16 @@ def census_replication(state: dict, census: dict, complete: bool, config: dict, 
     if len(set(public.values())) > 1:
         # Keep a separate clock: unavailable transfers are not disagreement, and
         # agreeing known RRsets cannot resolve differences at unknown owner names.
+        remember_disagreement(state, "census", public)
         since = state.setdefault("census_mismatch_since", now)
         level = 1 if now - since < config["replication_grace"] else 2
         details = [f"{source}: SHA-256 {identity}" for source, identity in sorted(public.items())]
         if not complete:
             details.append("Some authoritative endpoints have no complete live snapshot")
         return status(level, "Complete authoritative zone snapshots disagree", details)
-    if complete:
+    if complete and set(public).issuperset(state.get("census_mismatch_endpoints", [])):
         state.pop("census_mismatch_since", None)
+        state.pop("census_mismatch_endpoints", None)
     elif "census_mismatch_since" in state:
         return status(3, "Earlier full-zone replication disagreement cannot be completely rechecked",
                       ["Incomplete AXFR collection preserves the original disagreement timer"])
@@ -344,7 +360,7 @@ def collect_census(root, config: dict, servers: list[str]) -> tuple[dict, list[s
     successful = {}
     failures = []
     unavailable = []
-    if enabled:
+    if policy == "required":
         failures.extend(s + " excluded by transport policy" for s in explicit if s not in requested)
     for source in requested:
         try:
@@ -372,7 +388,7 @@ def collection_status(policy, census, failures, requested, unavailable, consiste
     if policy == "required" and (failures or unavailable or not consistent):
         return status(2, "Required zone transfers incomplete or inconsistent", failures + unavailable)
     if failures or (unavailable and policy != "optional"):
-        return status(1, f"Complete census unavailable on {len(failures)+len(unavailable)}/{len(requested)} sources; "
+        return status(1, f"Complete census unavailable ({len(failures)+len(unavailable)} issues); "
                       "independent baseline checks remain active", failures + unavailable)
     if census and not consistent:
         return status(1, "Complete snapshots collected but sources disagree")
@@ -626,9 +642,11 @@ def poll_external(root, host: str, config: dict) -> dict:
             state["consistent"] = all_census and consistent
             collection = collection_status(transfer, census, failures, requested, unavailable, consistent)
             public_transfers = {source[5:] for source in census if source.startswith("axfr:")}
-            full_zone = (bool(servers) and targets_complete and not excluded and not missing
-                         and set(servers).issubset(public_transfers))
+            selected_complete = (bool(servers) and targets_complete and not missing
+                                 and set(servers).issubset(public_transfers))
+            full_zone = selected_complete and not excluded
             if config["discover_authorities"]:
+                selected_complete = selected_complete and bool(delegation.get("complete"))
                 full_zone = full_zone and bool(delegation.get("complete"))
             baseline_result = baseline_status(state, approval_error or discovery_error, int(time.time()))
             expected, checked = probe["expected"], probe["checked"]
@@ -673,7 +691,8 @@ def poll_external(root, host: str, config: dict) -> dict:
             integrity = status(changes["state"], changes["summary"], changes["details"])
             if not coverage_complete and integrity["state"] != 2:
                 integrity = status(3, "Baseline integrity only partially checked", integrity["details"])
-            census_replica = census_replication(state, census, full_zone, config, now)
+            can_recheck = full_zone or (selected_complete and "census_mismatch_endpoints" in state)
+            census_replica = census_replication(state, census, can_recheck, config, now)
             if census_replica is not None:
                 replication = status(combine([replication["state"], census_replica["state"]]),
                                      census_replica["summary"],

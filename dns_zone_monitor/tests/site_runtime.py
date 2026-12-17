@@ -247,7 +247,13 @@ class SiteRuntimeTests(unittest.TestCase):
             self.assertEqual(result_by_kind["Availability"].state, State.OK)
             self.assertEqual(result_by_kind["Baseline"].state, State.OK)
 
-            inventory = list(check.inventory_dns_zone_monitor(parsed))
+            rows = list(check.inventory_dns_zone_monitor(parsed))
+            policies = [row for row in rows if tuple(row.path) == ("networking", "dns_zone_policies")]
+            self.assertEqual(len(policies), 1)
+            self.assertEqual(policies[0].inventory_columns["transport"], "strict")
+            self.assertEqual(policies[0].inventory_columns["transfer"], "legacy")
+            inventory = [row for row in rows if tuple(row.path) == ("networking", "dns_zone_records")]
+            self.assertEqual(len(rows), len(approved_records) + 1)
             self.assertEqual(len(inventory), len(approved_records))
             self.assertTrue(all(isinstance(row, TableRow) for row in inventory))
             self.assertTrue(all(row.inventory_columns["source"] == "approved_baseline" for row in inventory))
