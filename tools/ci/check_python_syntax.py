@@ -14,15 +14,16 @@ EXCLUDED_PARTS = {".git", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pyca
 
 def is_python_source(path: Path) -> bool:
     """Return whether *path* is Python based on suffix, legacy location, or shebang."""
-    if path.suffix == ".py":
-        return True
-    if path.suffix or any(part in EXCLUDED_PARTS for part in path.parts):
+    if any(part in EXCLUDED_PARTS for part in path.parts):
         return False
-    if path.parent.name == "checks":
+    if path.suffix.lower() == ".py":
+        return True
+    if not path.suffix and path.parent.name == "checks":
         return True
     try:
-        first_line = path.open("r", encoding="utf-8", errors="strict").readline()
-    except (OSError, UnicodeError):
+        with path.open("rb") as handle:
+            first_line = handle.readline(512).decode("utf-8", errors="replace")
+    except OSError:
         return False
     return first_line.startswith("#!") and "python" in first_line.lower()
 

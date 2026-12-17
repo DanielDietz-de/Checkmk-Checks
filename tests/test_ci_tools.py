@@ -167,64 +167,77 @@ class RepositoryGuardTests(unittest.TestCase):
 
             self.assertEqual(guard.validate_changed_source(root, [source]), [])
 
-    def test_extensionless_shebang_source_is_scanned_and_requires_tests(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            package = root / "example"
-            source = package / "src" / "example" / "libexec" / "agent_example"
-            source.parent.mkdir(parents=True)
-            source.write_text(
-                "#!/usr/bin/env python3\n"
-                "import subprocess\n"
-                "subprocess.run(['true'], shell=True)\n",
-                encoding="utf-8",
-            )
-            (package / "src" / "info").write_text(
-                repr(
-                    {
-                        "name": "example",
-                        "version": "1.0.0",
-                        "files": {
-                            "cmk_addons_plugins": [
-                                "example/libexec/agent_example"
-                            ]
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
+    def test_python_shebang_source_is_scanned_and_requires_tests(self):
+        for name in (
+            "agent_example", "agent_example.linux", "agent_example.custom", "agent_example.PY"
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                package = root / "example"
+                source = package / "src" / "example" / "libexec" / name
+                source.parent.mkdir(parents=True)
+                source.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import requests, subprocess\n"
+                    "eval('1')\n"
+                    "subprocess.run(['true'], shell=True)\n"
+                    "requests.get('https://example.invalid', verify=False)\n",
+                    encoding="utf-8",
+                )
+                (package / "src" / "info").write_text(
+                    repr(
+                        {
+                            "name": "example",
+                            "version": "1.0.0",
+                            "files": {"cmk_addons_plugins": [f"example/libexec/{name}"]},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
 
-            source_errors = guard.validate_changed_source(root, [source])
-            test_errors = guard.validate_changed_packages_have_tests(root, [source])
+                source_errors = guard.validate_changed_source(root, [source])
+                test_errors = guard.validate_changed_packages_have_tests(root, [source])
 
-            self.assertTrue(any("shell=True" in error for error in source_errors))
-            self.assertEqual(len(test_errors), 1)
+                self.assertTrue(any("eval" in error for error in source_errors))
+                self.assertTrue(any("shell=True" in error for error in source_errors))
+                self.assertTrue(any("verify=False" in error for error in source_errors))
+                self.assertEqual(len(test_errors), 1)
 
     def test_changed_package_source_requires_tests(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            package = root / "example"
-            source = package / "src" / "example" / "agent_based" / "check.py"
-            source.parent.mkdir(parents=True)
-            source.write_text("VALUE = 1\n", encoding="utf-8")
-            (package / "src" / "info").write_text(
-                repr(
-                    {
-                        "name": "example",
-                        "version": "1.0.0",
-                        "files": {"cmk_addons_plugins": ["example/agent_based/check.py"]},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            errors = guard.validate_changed_packages_have_tests(root, [source])
-            self.assertEqual(len(errors), 1)
-            tests = package / "tests"
-            tests.mkdir()
-            (tests / "test_check.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
-            self.assertEqual(
-                guard.validate_changed_packages_have_tests(root, [source]), []
-            )
+        sources = {
+            "check.py": "VALUE = 1\n",
+            "collector.ps1": "#requires -Version 5.1\nWrite-Output 'status'\n",
+            "common.psm1": "#requires -Version 5.1\nfunction Get-State { return 1 }\n",
+            "collector.linux": "#!/bin/bash\nprintf 'status\\n'\n",
+            "collector.aix": "#!/usr/bin/ksh\nprintf 'status\\n'\n",
+        }
+        for name, text in sources.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                package = root / "example"
+                source = package / "src" / "agents" / "plugins" / name
+                source.parent.mkdir(parents=True)
+                source.write_text(text, encoding="utf-8")
+                (package / "src" / "info").write_text(
+                    repr(
+                        {
+                            "name": "example",
+                            "version": "1.0.0",
+                            "files": {"agents": [f"plugins/{name}"]},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                errors = guard.validate_changed_packages_have_tests(root, [source])
+                self.assertEqual(len(errors), 1)
+                tests = package / "tests"
+                tests.mkdir()
+                (tests / "test_check.py").write_text(
+                    "def test_ok(): assert True\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    guard.validate_changed_packages_have_tests(root, [source]), []
+                )
 
     def test_metadata_consistency_is_enforced_only_for_touched_packages(self):
         with tempfile.TemporaryDirectory() as temporary:

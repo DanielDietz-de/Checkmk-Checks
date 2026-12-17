@@ -78,6 +78,27 @@ It rejects cross-package collisions in:
 
 Python registrations are inspected with the AST rather than regular expressions, so comments, examples, and docstrings do not create false registrations. Dynamic names and registrations constructed indirectly cannot be proven by static inspection; shared changes, package-manifest changes, pushes, schedules, and manual runs therefore continue to receive full clean-site validation.
 
+## Source recognition and documentation checks
+
+Source recognition uses the known extension and, for platform-specific or
+extensionless scripts, a bounded read of the shebang. An extension such as
+`.linux` or `.aix` must not bypass the changed-code policy. Header probes read at
+most 512 bytes and close the file; they do not load complete MKP archives to
+classify them.
+
+| Existing gate | Source coverage |
+| --- | --- |
+| `repository_guard.py` | Changed Python, shell, PHP, Ruby, PowerShell `.ps1`/`.psm1`, and shebang scripts. Recognized package source also triggers the existing requirement for package tests. Python AST rules apply to Python shebangs with platform suffixes. |
+| `check_python_syntax.py` | `.py` suffixes regardless of case, Python shebangs regardless of filename suffix, and extensionless legacy files under `checks`. Cache and virtual-environment directories remain excluded. |
+| `manage_module_docstrings.py` | `.py` suffixes regardless of case and Python shebangs regardless of suffix. Existing exclusions for tests, fixtures, caches, virtual environments, and build output remain. |
+| `full_repository_audit.py` | Known source formats including `.ps1` and `.psm1`, plus recognized shebang scripts. Its separate credential scan continues to inspect tracked repository files, including non-source files. |
+
+These checks do not infer the quality of function documentation from its word
+count. Follow the [documentation standard](DOCUMENTATION_STANDARD.md) for contract
+review and native PowerShell help. The existing S2D Windows workflow retains its
+native Windows PowerShell 5.1 parser and PSScriptAnalyzer checks; source recognition
+in the Python guards does not replace a language-native syntax check.
+
 ## Read-only validation workflow
 
 `.github/workflows/repository-mkp-ci.yml` has repository read permission only. It never commits or pushes source or generated output.
@@ -195,6 +216,70 @@ Scheduled dispatch and publication each use a repository-wide serial concurrency
 The publication workflow only performs work for successful push-triggered validation runs on `master`. Pull-request, scheduled, and manually dispatched validation runs may produce a `workflow_run` event, but the publication job rejects them because their event is not `push` on `master`.
 
 After the generated release PR is merged, `master` is fully validated again. Publication then finds no generated diff and exits without creating another release PR.
+
+## Required checks on master
+
+The `master` branch uses classic branch protection. Changes require a pull request,
+resolved review conversations, and successful required checks from the GitHub Actions
+application (app ID `15368`). The pull request branch must be current with `master`
+before merge.
+The protection also applies to administrators; force pushes and branch deletion are
+blocked. No mandatory approving-review count or code-owner review is added.
+
+The required check names are:
+
+- `guard`;
+- `Select validation scope`;
+- `Run all package tests`;
+- `Build all active MKPs`;
+- `Validate all MKPs on Checkmk 2.4.0p34`;
+- `Validate all MKPs on Checkmk 2.5.0p9`; and
+- `Verify release publication transaction`.
+
+The scope-selection check is required independently so a selector failure cannot be
+satisfied by skipped downstream jobs. Documentation-only validation retains explicit
+successful package/build/runtime no-op jobs. The publication dry-run check is skipped
+when it does not apply; GitHub accepts that completed skipped check. Platform-specific
+Windows checks continue to run for their configured paths and are not universal
+requirements for unrelated changes.
+
+Release pull requests from `automation/repository-mkp-release` must satisfy the same
+required checks before merge. The publisher needs no default-branch bypass.
+When supported Checkmk versions or job names change, update these configured required
+check names in the same maintenance operation. Do not retain obsolete check names that
+can no longer be reported.
+
+## Retired final-audit bootstrap
+
+The August 2026 final-audit reconstruction was a temporary migration of one reviewed
+historical source snapshot. Its fixed staging/master commits, archived patch fragments,
+and complete-tree manifest do not describe the current repository. Both legacy
+`final-audit-orchestrator.yml` and `final-audit-runner.yml` workflows, their two
+`final_audit_*` Python helpers, and the old trigger file are retired.
+
+Ongoing repository audits run against current source in `repository-guard.yml`.
+`repository-mkp-ci.yml`, its weekly dispatcher, and the generated-output-only publisher
+provide the maintained validation and publication path. New audit improvements use
+normal source pull requests and these existing checks.
+
+The remaining function-documentation proposal in
+[PR #38](https://github.com/DanielDietz-de/Checkmk-Checks/pull/38) was reviewed at
+`98c33c69ac24b3a5ddafe6fb05bc17a80e7b0232` against current source after the cleanup.
+Its useful source-recognition requirements are implemented in the existing gates
+above. The custom multi-language lexer, minimum-word-count policy, automatic
+comment normalizer, and bulk source-comment rewrite are deliberately not adopted.
+They add maintenance cost, replace useful short descriptions, and reject existing
+native PowerShell help without establishing contract accuracy.
+
+The review classified all 590 historical paths. The 562 modified Python files have
+identical executable ASTs to the proposal's merge base after excluding docstrings
+and shifted type-ignore positions; the other 12 modified source files only change
+comments or formatting. No production logic needs to be recovered from that
+rewrite. The few manually worded summaries duplicate current README or inline
+contracts, and several misstate where validation or output escaping occurs.
+The current release-regression tests and source formatting are retained. The
+historical branch remains the reference for the reviewed, intentionally superseded
+proposal; its old checks do not qualify the replacement implementation.
 
 ## Troubleshooting
 
