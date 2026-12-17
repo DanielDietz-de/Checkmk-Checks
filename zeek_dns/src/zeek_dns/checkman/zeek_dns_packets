@@ -10,4 +10,5 @@ description:
  The host rule controls limits. Missing, stale or invalid measurements
  are UNKNOWN. The agent has no permission to update DNS policies.
 inventory:
- One service when the matching agent section is present.
+ One optional service when the standalone statistics path is configured.
+ Use {zeek_monitor} for cluster loggers and omit the statistics path here.

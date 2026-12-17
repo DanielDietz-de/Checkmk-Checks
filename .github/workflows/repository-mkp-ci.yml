@@ -402,7 +402,7 @@ jobs:
           SELECTED_PACKAGES: ${{ needs.select.outputs.packages }}
         run: |
           set -euo pipefail
-          for pkg in dnsdist_backends powerdns_recursor zeek_dns dns_policy_status dns_content_probe; do
+          for pkg in dnsdist_backends powerdns_recursor zeek_monitor zeek_dns dns_policy_status dns_content_probe; do
             if [[ "$VALIDATION_MODE" != full ]] && ! jq -e --arg pkg "$pkg" 'index($pkg) != null' <<< "$SELECTED_PACKAGES" >/dev/null; then
               continue
             fi

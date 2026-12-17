@@ -69,10 +69,11 @@ def normalize(conf):
         return None
     interval = _integer(cfg.pop("interval", 30), 10, 60)
 
-    if set(cfg) != {"dns", "stats", "paths"}:
+    if set(cfg) not in ({"dns", "paths"}, {"dns", "stats", "paths"}):
         raise ValueError("Unexpected or missing deployment fields")
     _path(cfg["dns"])
-    _path(cfg["stats"])
+    if "stats" in cfg:
+        _path(cfg["stats"])
     _profiles(cfg["paths"])
     return interval, cfg
 

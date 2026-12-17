@@ -27,7 +27,7 @@ def _deployment():
             "Collection interval in seconds", 30, 10, 60,
             "Asynchronous collection. Choose a freshness limit above this interval and the poll delay.")),
         "dns": DictElement(required=True, parameter_form=String(title=Title("Zeek DNS log"), help_text=Help("Absolute path to the standalone DNS log in JSON Lines format."), prefill=DefaultValue("/opt/zeek/logs/current/dns.log"), custom_validate=(LengthInRange(min_value=1, max_value=512),))),
-        "stats": DictElement(required=True, parameter_form=String(title=Title("Zeek statistics log"), help_text=Help("Absolute path to the current standalone JSON statistics log."), prefill=DefaultValue("/opt/zeek/logs/current/stats.log"), custom_validate=(LengthInRange(min_value=1, max_value=512),))),
+        "stats": DictElement(required=False, parameter_form=String(title=Title("Zeek statistics log"), help_text=Help("Optional standalone JSON statistics log. Omit for cluster loggers or when using zeek_monitor."), prefill=DefaultValue("/opt/zeek/logs/current/stats.log"), custom_validate=(LengthInRange(min_value=1, max_value=512),))),
         "paths": DictElement(required=True, parameter_form=List(title=Title("Observed client paths"), help_text=Help("Add one record for each authorized client and resolver pair. Use the same zone and address as the DNS probe."),
             element_template=Dictionary(elements={
                 "name": DictElement(required=True, parameter_form=String(title=Title("Stable service item"), help_text=Help("Use a unique short identifier without spaces. Changing it creates a different service."), custom_validate=(LengthInRange(min_value=1, max_value=160),))),

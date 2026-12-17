@@ -170,6 +170,23 @@ class Contract(unittest.TestCase):
                     malformed = {**FIXTURE, key: {item or "-": v}}
                     self.assertEqual(status(check, snapshot(malformed), item), ck.State.UNKNOWN)
 
+    def test_dns_only_and_cluster_separation(self):
+        with tempfile.TemporaryDirectory() as td:
+            p, s = Path(td)/"dns.log", Path(td)/"stats.log"
+            p.write_text("{}\n")
+            cfg = {"paths": CONFIG["paths"], "dns": str(p)}
+            _, settings = list(bake(cfg))
+            self.assertNotIn("stats", json.loads("\n".join(settings.lines)))
+            section = snapshot(agent.collect(cfg))
+            self.assertEqual(list(ck.discover_zeek_dns_packets(section)), [])
+            self.assertEqual(len(list(ck.discover_zeek_dns_proof(section))), 1)
+            rows = [{"peer": n, "ts": NOW, "pkts_proc": 100, "pkts_dropped": drops}
+                    for n, drops in [("worker-1", 10), ("worker-2", 0)]]
+            s.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            section = snapshot(agent.collect({**cfg, "stats": str(s)}))
+            self.assertEqual(status("zeek_dns_packets", section), ck.State.UNKNOWN)
+            self.assertEqual(status("zeek_dns_proof", section, "primary"), ck.State.CRIT)
+
     def test_multi_path_proof_and_packet_loss(self):
         with tempfile.TemporaryDirectory() as td:
             p, s = Path(td)/"dns.log", Path(td)/"stats.log"

@@ -39,6 +39,8 @@ Use trusted root-owned directories and files. Only root or the agent account may
 
 **Controlled DNS targets** accepts 1–4 unique private IPv4 resolver and zone combinations. Use only a delegated or private canary namespace you control. No endpoint is inferred from traffic. Specify the service name, server, zone, expected IPv4 address and the expected state of the signal branch. The zone can be a private test suffix or a controlled subdomain of a real domain. No customer suffix is embedded.
 
+For a redundant pair, configure both permitted endpoints on each intended measurement host. For additional sites or more than four targets, split the probe scope across hosts. Keep the positive and negative controls stable. The fixed A and NXDOMAIN checks cover the continuous canary. Validate DNSSEC, directory service records, IPv6, other query types and load separately during acceptance. Templates need adjustments only for a different control contract or destination type.
+
 For every target, create matching wildcard A records under ok, neighbor and signal. Leave absent undefined. Do not define an apex wildcard. Each run uses a random 12-digit hexadecimal token. The collector issues one recursive A query for each name on both UDP and TCP port 53, with no fallback or retry. Each query has a one-second deadline. There is no benchmark mode.
 
 | Name below the controlled zone | Expected answer |

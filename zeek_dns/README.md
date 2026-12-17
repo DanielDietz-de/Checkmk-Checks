@@ -37,7 +37,9 @@ Use trusted root-owned directories and files. Only root or the agent account may
 
 ## Configuration
 
-Select the current standalone Zeek JSON Lines logs. **Statistics log** supplies the last complete interval with ts, pkts_proc and pkts_dropped. **DNS log** supplies the observed traffic. Use a trusted directory. Rotation via a parent directory link is supported. A final symlink is rejected. One agent instance represents one standalone statistics stream. A cluster needs separate worker visibility or a trusted upstream aggregator.
+Select the current Zeek **DNS log** in JSON Lines. Use a trusted directory. Rotation via a parent directory link is supported. A final symlink is rejected. The DNS proof works independently on a standalone sensor or on a logger with the intended DNS traffic.
+
+The **Statistics log** field is optional. Omit the stats key for DNS proof only, especially on clusters and when using [zeek_monitor](../zeek_monitor). Existing configurations with the key still discover the original packet service. It expects one standalone JSON stream with ts, pkts_proc and pkts_dropped. Detecting different peers in the tail returns UNKNOWN. A bounded tail cannot certify a single-peer topology. Use zeek_monitor for per-peer data. After migrating, explicitly retire the old DNS Zeek packets service.
 
 **Observed client paths** accepts 1–64 unique profiles. Each defines a stable name, the original client IPv4, observed DNS server IPv4, controlled zone and expected IPv4 answer. The DNS content collector on the designated client can generate the marker. Only a matching proof-TOKEN.ok.ZONE A query on UDP or TCP port 53 with NOERROR and the sole expected address counts. Mirror both directions before the Windows DNS cache. The monitored client and resolver must be different.
 
@@ -78,7 +80,7 @@ In Setup use **Periodic service discovery** and **Automatically update service c
 
 | Service | State and measurements |
 | --- | --- |
-| DNS Zeek packets | Drops divided by processed plus dropped packets above 0.1 percent are WARN and above 1 percent CRIT. A zero interval or unavailable drop counter is UNKNOWN. |
+| DNS Zeek packets (optional) | Drops divided by processed plus dropped packets above 0.1 percent are WARN and above 1 percent CRIT. A zero interval or unavailable drop counter is UNKNOWN. |
 | DNS Zeek proof ITEM | The last matching proof older than 90 seconds is WARN and older than 180 seconds CRIT. No correct proof in the bounded current log is CRIT. Only the exact configured source, resolver, query pattern, type, port and answer count. |
 
 Search Setup for **Zeek DNS sensor health thresholds** to override host-level limits without rebaking. The state descriptions use defaults. Warning must be lower than critical. Alerts use strict greater-than comparisons.

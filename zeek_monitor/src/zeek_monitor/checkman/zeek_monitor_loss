@@ -1,0 +1,15 @@
+title: Zeek estimated TCP capture loss
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ Optional estimate based on TCP acknowledgments and gaps. Too few acknowledgments give UNKNOWN. This does not measure UDP loss.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 1 and 5 percent loss limits, 10 ACK minimum and 2100 second age.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+item:
+ Stable Zeek peer identifier.
+inventory:
+ One per capture peer when TCP loss collection is enabled.

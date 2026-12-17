@@ -114,11 +114,19 @@ def _timestamp(value):
 
 def collect_zeek_dns_packets(cfg):
     """Use the last standalone interval, not a difference of interval counters."""
-    last = None
+    latest, peers = None, set()
     for raw in _tail(cfg["stats"], 256_000):
-        last = raw
-    item = json.loads(last, object_pairs_hook=_unique)
-    return _timestamp(item["ts"]), _count(item["pkts_proc"]), _count(item["pkts_dropped"])
+        row = json.loads(raw, object_pairs_hook=_unique)
+        peers.add(_name(row.get("peer", "standalone")))
+        if len(peers) > 1:
+            # Interleaved loggers require per-peer inventory in zeek_monitor.
+            raise ValueError
+        _timestamp(row["ts"])
+        if latest is None or row["ts"] > latest["ts"]:
+            latest = row
+        elif latest["ts"] == row["ts"] and latest != row:
+            raise ValueError
+    return _timestamp(latest["ts"]), _count(latest["pkts_proc"]), _count(latest["pkts_dropped"])
 
 
 def _proofs(cfg):
@@ -151,12 +159,13 @@ def _proofs(cfg):
 
 def collect(cfg):
     """A missing Zeek stats field must not suppress valid proof observations."""
-    return {"stats": {"-": _attempt(collect_zeek_dns_packets, cfg)}, "paths": _attempt(_proofs, cfg)}
+    stats = {"-": _attempt(collect_zeek_dns_packets, cfg)} if "stats" in cfg else {}
+    return {"stats": stats, "paths": _attempt(_proofs, cfg)}
 
 def _snapshot():
     """Only nonsecret configuration comes from the Bakery."""
     cfg = _load(CONFIG)
-    if type(cfg) is not dict or set(cfg) != {"dns", "stats", "paths"}:
+    if type(cfg) is not dict or set(cfg) not in ({"dns", "paths"}, {"dns", "stats", "paths"}):
         raise ValueError
 
     return collect(cfg)

@@ -1,0 +1,13 @@
+title: Zeek process and capture coverage
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ All reporting peers and the configured capture minimum. A missing or stale expected peer is CRIT. Invalid sources are UNKNOWN.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 660 second heartbeat limit and 180 second snapshot age.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+inventory:
+ One service per monitored host.

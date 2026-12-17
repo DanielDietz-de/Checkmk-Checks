@@ -41,6 +41,8 @@ Set **Independent status report** to an absolute path in a trusted directory. A 
 
 **Minimum verified resolvers** defaults to one. **Required node names** is an optional baseline. New nodes in the nodes map appear automatically. A mandatory node missing from that map is critical. The original lab-live summary schema remains supported if no node details are required. Detailed reports must agree with the summary. Use Unix seconds on synchronized clocks. Refresh the report every minute and complete a separately timed block and withdrawal cycle before the configured proof age elapses. No stale evidence is carried forward.
 
+For a redundant pair, set minimum_nodes to 2, put both stable identities in the required_nodes list and have the producer report both in nodes. Update the baseline when adding or retiring a required resolver. Discovering a new node does not make it mandatory. Keep a single active writer during failover. Have the independent producer time installation and withdrawal, validate propagation and collect evidence of the expected policy hits. A polling interval cannot establish a tight enforcement deadline. The report contract can stay unchanged as long as that evidence is summarized per resolver.
+
 Example structure with intentionally expired timestamps:
 
 ```json

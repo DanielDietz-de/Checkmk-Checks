@@ -107,8 +107,9 @@ agent_section_zeek_dns = AgentSection(name="zeek_dns", parse_function=parse_zeek
 
 
 def discover_zeek_dns_packets(section):
-    """Discover one service when this agent section is installed."""
-    yield Service()
+    """Keep the original standalone service only when statistics are selected."""
+    if section.get("tables", {}).get("stats") != {}:
+        yield Service()
 
 
 def _zeek_dns_packets(row, params, section):
