@@ -65,7 +65,7 @@ def _zone() -> Dictionary:
                 prefill=DefaultValue("external"),
                 help_text=Help(
                     "External mode keeps querying authoritative DNS servers when AXFR or imports fail. "
-                    "Import and explicitly approve a trusted baseline before relying on content checks. "
+                    "Initial discovery stages a candidate; review and explicitly approve it before relying on content checks. "
                     "Zone mode retains the original complete-collection workflow."
                 ),
             ),
@@ -95,6 +95,60 @@ def _zone() -> Dictionary:
         )),
         "key": DictElement(parameter_form=_string(
             "TSIG key file ID", "Optional private site key file ID for AXFR; never enter the secret itself.",
+        )),
+        "initial_discovery": DictElement(parameter_form=BooleanChoice(
+            title=Title("Automatically discover the initial reference"),
+            prefill=DefaultValue(True),
+            help_text=Help("Stage a complete consistent transfer when available, otherwise a partial candidate from direct authoritative queries. Never approve automatically."),
+        )),
+        "discovery_names": DictElement(parameter_form=_list(
+            "Additional names for record discovery",
+            "Relative names or absolute in-zone DNS names. Add uncommon hosts and reverse PTR owners; discovery never queries names outside this zone.", 128,
+        )),
+        "discovery_types": DictElement(parameter_form=_list(
+            "Additional RR types for record discovery",
+            "Add record types beyond common A, AAAA, MX, TXT, CNAME, NS, SOA, SRV, CAA, DNSKEY, DS, HTTPS and PTR. No ANY or transfer pseudo-types.", 32,
+        )),
+        "dkim_selectors": DictElement(parameter_form=_list(
+            "Additional DKIM selectors", "Selectors under _domainkey. Common selectors are checked automatically.", 32,
+        )),
+        "discovery_nsec": DictElement(parameter_form=BooleanChoice(
+            title=Title("Use classical NSEC links as discovery hints"),
+            prefill=DefaultValue(True),
+            help_text=Help("Bounded traversal; records are independently queried. A closed NSEC cycle is not a completeness or DNSSEC authenticity proof."),
+        )),
+        "discovery_ct": DictElement(parameter_form=BooleanChoice(
+            title=Title("Opt in to public Certificate Transparency name hints (crt.sh)"),
+            prefill=DefaultValue(False),
+            help_text=Help("Sends the public zone name to crt.sh over HTTPS. Optional, never required for monitoring. Do not enable for private DNS zones."),
+        )),
+        "discovery_budget": DictElement(parameter_form=_number(
+            "Initial discovery time budget (seconds)", 45, 5, 120,
+            "Separate bounded budget for candidate creation; does not consume ongoing direct-query or AXFR budgets.",
+        )),
+        "discovery_limit": DictElement(parameter_form=_number(
+            "Maximum discovery DNS queries per zone", 4000, 100, 12000,
+            "Counts authoritative queries across endpoints. Results remain partial when enumeration is unavailable.",
+        )),
+        "discovery_request": DictElement(parameter_form=_string(
+            "Stage or refresh candidate (unique request ID)",
+            "Use a new request ID to stage another frozen candidate, e.g. a change ticket. Leave the existing approved baseline active. For a trusted private export, also set the reference file ID below.",
+        )),
+        "reference_file": DictElement(parameter_form=_string(
+            "Trusted reference file ID (optional)", "Private site imports/<ID>.zone; used only with a new staging request. No live-export freshness requirement.",
+        )),
+        "baseline_approval": DictElement(parameter_form=_string(
+            "Approve reviewed baseline (one-time code)",
+            "Copy the exact Setup approval code shown by the Baseline service after reviewing the frozen candidate in HW/SW inventory. Save and activate changes. A used or stale code cannot approve a different candidate.",
+        )),
+        "allow_partial_baseline": DictElement(parameter_form=BooleanChoice(
+            title=Title("Explicitly accept PARTIAL reference coverage"),
+            prefill=DefaultValue(False),
+            help_text=Help("Required only to approve a partial candidate with its exact one-time code. Cannot downgrade an already approved complete reference."),
+        )),
+        "delegation_approval": DictElement(parameter_form=_string(
+            "Approve reviewed delegation (one-time code)",
+            "Copy the code from the Delegation service after reviewing parent NS, DS, glue and addresses. A separate exact approval; save and activate changes.",
         )),
         "change_state": DictElement(parameter_form=SingleChoice(
             title=Title("State for detected DNS content changes"),

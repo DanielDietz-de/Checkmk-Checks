@@ -87,6 +87,57 @@ class SiteRuntimeTests(unittest.TestCase):
         self.assertEqual(arguments[:3], ["--host", HOST, "--config"])
         self.assertEqual(json.loads(arguments[3]), params)
 
+    def test_native_initial_discovery_and_setup_approval(self):
+        """Install the actual package, stage DNS-only records, and approve via native rule parameters."""
+        with tempfile.TemporaryDirectory(prefix="dns-discovery-site-runtime-") as directory:
+            root = core.private_dir(Path(directory) / "state")
+            records = core.snapshot(ZONE, core.dns.zone.from_text(
+                ZONE_FILE, origin=ZONE, relativize=False))["records"]
+            configuration = {"zone": ZONE, "mode": "external", "discover_authorities": False,
+                             "query_servers": [SERVER], "discovery_nsec": False, "discovery_budget": 5}
+
+            def authoritative_answer(query, where, **kwargs):
+                self.assertEqual(where, SERVER)
+                self.assertFalse(query.flags & dns.flags.RD)
+                question = query.question[0]
+                owner = question.name.canonicalize().to_text()
+                kind = dns.rdatatype.to_text(question.rdtype)
+                response = dns.message.make_response(query)
+                response.flags |= dns.flags.AA
+                rows = [r for r in records if r[0] == owner and r[1] == kind]
+                if rows:
+                    values = [dns.rdata.from_wire(question.rdclass, question.rdtype, bytes.fromhex(r[3]),
+                                                   0, len(r[3]) // 2) for r in rows]
+                    response.answer.append(dns.rrset.from_rdata_list(question.name, rows[0][2], values))
+                else:
+                    response.authority.append(dns.rrset.from_text(ZONE, 300, "IN", "SOA",
+                        "ns.example.test. hostmaster.example.test. 1 3600 600 86400 300"))
+                return dns.message.from_wire(response.to_wire())
+
+            with patch.object(dns.query, "tcp", side_effect=authoritative_answer), patch.object(
+                    core, "collect", side_effect=ValueError("AXFR refused")):
+                staged = core.poll(root, HOST, core.validate_config({"zones": [dict(configuration)]})[0])
+                self.assertTrue(staged["ok"])
+                self.assertEqual(staged["candidate"]["completeness"], "partial")
+                parsed = check.parse_dns_zone_monitor([[json.dumps(staged)]])
+                rows = list(check.inventory_dns_zone_monitor(parsed))
+                self.assertTrue(any(tuple(row.path) == ("networking", "dns_zone_candidates") for row in rows))
+                token = staged["candidate"]["ui_token"]
+                form = rules._zone()
+                self.assertIn("baseline_approval", form.elements)
+                self.assertFalse(form.elements["allow_partial_baseline"].parameter_form.prefill.value)
+                configuration.update(baseline_approval=token, allow_partial_baseline=True)
+                params = {"zones": [configuration]}
+                command = next(server_calls.commands(params, SimpleNamespace(name=HOST)))
+                decoded = json.loads(list(command.command_arguments)[3])
+                result = core.poll(root, HOST, core.validate_config(decoded)[0])
+                self.assertEqual(result["inventory_source"], "approved_partial_baseline")
+                self.assertEqual(result["baseline"]["state"], 1)
+                self.assertIsNone(result["candidate"])
+                self.assertEqual(result["integrity"]["state"], 0)
+                self.assertEqual(result["coverage"]["state"], 1)
+                self.assertEqual(result["hash"], staged["candidate"]["hash"])
+
     def test_installed_entrypoint_help(self):
         completed = subprocess.run(
             [sys.executable, str(ENTRYPOINT), "--help"],
