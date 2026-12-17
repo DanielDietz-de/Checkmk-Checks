@@ -1,7 +1,7 @@
 # Asterisk notification script
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Notification script that places a phone call via an Asterisk PBX when Checkmk raises a notification. Uses the Asterisk Manager Interface (AMI) `Originate` action to dial a configured channel / extension.
@@ -52,10 +52,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `asterisk` version `2.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `asterisk` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `asterisk/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `asterisk-1.0.0.mkp`, `asterisk-2.0.0.mkp`, `asterisk-2.1.0.mkp`, `asterisk-2.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `asterisk-2.1.2.mkp`.
+- Checksum files present: `asterisk-2.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

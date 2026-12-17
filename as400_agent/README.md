@@ -1,7 +1,7 @@
 # AS 400 Agent
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p8-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for IBM AS/400 (IBM i) monitoring. Connects to the system via ODBC (pyodbc) and produces Checkmk services for:
@@ -84,10 +84,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `as400_agent` version `0.0.7`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `as400_agent` version `0.0.8`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `as400_agent/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `as400_agent-0.0.1.mkp`, `as400_agent-0.0.2.mkp`, `as400_agent-0.0.3.mkp`, `as400_agent-0.0.4.mkp`, `as400_agent-0.0.5.mkp`, `as400_agent-0.0.6.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `as400_agent-0.0.8.mkp`.
+- Checksum files present: `as400_agent-0.0.8.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

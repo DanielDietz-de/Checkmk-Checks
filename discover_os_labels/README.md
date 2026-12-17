@@ -1,7 +1,7 @@
 # discover_os_labels
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Deploys an agent plugin that detects the OS vendor and version on Linux, Solaris and AIX hosts and publishes the result as Checkmk host labels. The labels can then be used as conditions in other rules.
@@ -49,10 +49,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `discover_os_labels` version `3.0.2`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `discover_os_labels` version `3.0.3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `discover_os_labels/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `discover_os_labels-3.0.1.mkp`, `discover_os_labels-3.0.2.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `discover_os_labels-3.0.3.mkp`.
+- Checksum files present: `discover_os_labels-3.0.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Cisco stack extras
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p4-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Consolidated add-on checks for Cisco StackWise / Catalyst stacks. Everything
@@ -55,10 +55,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `cisco` version `2.2.1`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `cisco` version `2.2.2`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `cisco/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `cisco-2.1.0.mkp`, `cisco-2.2.0.mkp`, `cisco-2.2.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `cisco-2.2.2.mkp`.
+- Checksum files present: `cisco-2.2.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

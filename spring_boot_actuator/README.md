@@ -1,7 +1,7 @@
 # Spring Boot Actuator
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p9-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Query a Spring Boot Actuator health endpoint and monitor every health component as its own service.
@@ -13,10 +13,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `spring_boot_actuator` version `1.0.1`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `spring_boot_actuator` version `1.0.2`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `spring_boot_actuator/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `spring_boot_actuator-1.0.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `spring_boot_actuator-1.0.2.mkp`.
+- Checksum files present: `spring_boot_actuator-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Icinga Connector
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p18-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that connects to an Icinga 2 instance over the REST API and mirrors every service check as a Checkmk `local` check via piggyback. States, outputs, and performance data are preserved. When a service's plain-text output contains an HTML `<table>`, the connector splits the table rows into multiple Checkmk sub-services.
@@ -66,10 +66,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `icinga` version `1.4.1`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `icinga` version `1.4.2`; minimum Checkmk version `2.4.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `icinga/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `icinga-1.0.0.mkp`, `icinga-1.0.1.mkp`, `icinga-1.1.2.mkp`, `icinga-1.2.0.mkp`, `icinga-1.3.0.mkp`, `icinga-1.4.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `icinga-1.4.2.mkp`.
+- Checksum files present: `icinga-1.4.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

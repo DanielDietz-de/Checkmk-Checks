@@ -1,7 +1,7 @@
 # Semu Frame Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that queries a SEMU single-sensor device over its HTTPS API and produces a single `Framerate` service which reports the measured frames per second plus the illumination status.
@@ -73,10 +73,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `semu` version `1.0.3`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `semu` version `1.0.4`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `semu/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `semu-0.0.1.mkp`, `semu-1.0.0.mkp`, `semu-1.0.1.mkp`, `semu-1.0.2.mkp`, `semu-1.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `semu-1.0.4.mkp`.
+- Checksum files present: `semu-1.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

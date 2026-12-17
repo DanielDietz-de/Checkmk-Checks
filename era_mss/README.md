@@ -1,7 +1,7 @@
 # ERA MSS Target Processor Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p15-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p15-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p15-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for the ERA MSS (Multi-Sensor Surveillance) target processor system from [era.aero](https://www.era.aero/). One check plugin per subsystem produces services for the receiver, transmitter, target processor virtual server, remoter, BVIM, MUSR and NTP status, mapping the vendor status values (`OKA`, `WAR`, `n/a`) to Checkmk OK / WARN / UNKNOWN.
@@ -56,10 +56,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `era_mss` version `1.0.1`; minimum Checkmk version `2.4.0p15`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `era_mss` version `1.0.2`; minimum Checkmk version `2.4.0p15`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `era_mss/src/info`; it declares 24 packaged files.
-- Repository MKP artifacts present: `era_mss-1.0.0-dev1.mkp`, `era_mss-1.0.0-dev2.mkp`, `era_mss-1.0.0-dev3.mkp`, `era_mss-1.0.0-dev4.mkp`, `era_mss-1.0.0.mkp`, `era_mss-1.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `era_mss-1.0.2.mkp`.
+- Checksum files present: `era_mss-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

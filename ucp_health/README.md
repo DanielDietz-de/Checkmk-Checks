@@ -1,7 +1,7 @@
 # UCP / MKE Health Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p19-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 <!-- code-derived-reference:start -->
@@ -11,10 +11,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `ucp_health` version `1.0.0`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `ucp_health` version `1.0.1`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `ucp_health/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `ucp_health-1.0.0.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `ucp_health-1.0.1.mkp`.
+- Checksum files present: `ucp_health-1.0.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

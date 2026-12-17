@@ -174,8 +174,8 @@ This section is generated from the canonical manifest and current source tree. E
 
 - Canonical package: `acgateway` version `2.0.6`; minimum Checkmk version `2.4.0p5`; maximum asserted version: 2.5.99.
 - Canonical manifest: `acgateway/src/info`; it declares 19 packaged files.
-- Repository MKP artifacts present: `acgateway-2.0.0.mkp`, `acgateway-2.0.1.mkp`, `acgateway-2.0.2.mkp`, `acgateway-2.0.3.mkp`, `acgateway-2.0.4.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `acgateway-2.0.6.mkp`.
+- Checksum files present: `acgateway-2.0.6.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

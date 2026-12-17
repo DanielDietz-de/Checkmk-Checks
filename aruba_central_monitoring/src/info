@@ -2,9 +2,9 @@
  'description': 'Monitors Aruba Central access points and radios from cencli output, reports collector and API health, '
                 'and provides guarded Checkmk host synchronization by group.',
  'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/aruba_central_monitoring',
- 'files': {'agents': ['windows/plugins/aruba_central_aps.ps1',
-                      'windows/cfg_examples/aruba_central_aps.json',
-                      'windows/cfg_examples/check_mk.user.aruba_central_aps.yml'],
+ 'files': {'agents': ['windows/cfg_examples/aruba_central_aps.json',
+                      'windows/cfg_examples/check_mk.user.aruba_central_aps.yml',
+                      'windows/plugins/aruba_central_aps.ps1'],
            'cmk_addons_plugins': ['aruba_central/agent_based/aruba_central_aps.py',
                                   'aruba_central/checkman/aruba_central_ap',
                                   'aruba_central/checkman/aruba_central_radio',
@@ -15,7 +15,7 @@
                                   'aruba_central/rulesets/aruba_central_aps.py']},
  'name': 'aruba_central_monitoring',
  'title': 'Aruba Central Access Point Monitoring',
- 'version': '1.3.0',
+ 'version': '1.3.1',
  'version.min_required': '2.5.0',
- 'version.packaged': '2.5.0',
+ 'version.packaged': '2.5.0p9',
  'version.usable_until': '2.5.99'}

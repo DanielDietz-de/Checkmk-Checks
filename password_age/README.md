@@ -1,7 +1,7 @@
 # Password Age
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors when local Linux user passwords are set to expire. The Checkmk
@@ -84,10 +84,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `password_age` version `3.0.3`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `password_age` version `3.0.4`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `password_age/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `password_age-3.0.0.mkp`, `password_age-3.0.1.mkp`, `password_age-3.0.2.mkp`, `password_age-3.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `password_age-3.0.4.mkp`.
+- Checksum files present: `password_age-3.0.4.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

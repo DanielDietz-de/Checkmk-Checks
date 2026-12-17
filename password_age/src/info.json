@@ -1,7 +1,7 @@
 {
   "author": "Kuhn & Rueß GmbH",
   "description": "Check password ages for a predefined list of users.\n",
-  "download_url": "",
+  "download_url": "https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/password_age",
   "files": {
     "agents": [
       "plugins/password_age.sh"
@@ -16,8 +16,8 @@
   },
   "name": "password_age",
   "title": "Password Age",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "version.min_required": "2.3.0",
-  "version.packaged": "2.4.0p13",
+  "version.packaged": "2.5.0p9",
   "version.usable_until": null
 }

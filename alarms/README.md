@@ -1,7 +1,7 @@
 # Alarms
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Notification plugin that plays an audible alarm through an HTTP API backend, for example to signal incidents on a TV, workstation or dedicated alarm box. Tested against a simple PHP backend shipped with XAMPP on Windows 11.
@@ -46,10 +46,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `alarms` version `2.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `alarms` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `alarms/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `alarms-1.0.0.mkp`, `alarms-2.0.0.mkp`, `alarms-2.1.0.mkp`, `alarms-2.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `alarms-2.1.2.mkp`.
+- Checksum files present: `alarms-2.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # Raid controller monitoring via StorCLI2 tool
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p9-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors LSI / Broadcom RAID controllers on Windows hosts via the `StorCLI2.exe` utility. A PowerShell agent plugin runs `StorCLI2 /call show all`, splits the report into several sub-sections, and the check plugins evaluate tool status, firmware versions, enclosures, physical and virtual drives, chip/board temperature, and a generic key/value status check with a discovery filter.
@@ -79,10 +79,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `storcli2` version `1.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `storcli2` version `1.0.5`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `storcli2/src/info`; it declares 12 packaged files.
-- Repository MKP artifacts present: `storcli2-1.0.0.mkp`, `storcli2-1.0.1.mkp`, `storcli2-1.0.2.mkp`, `storcli2-1.0.3.mkp`, `storcli2-1.0.4.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `storcli2-1.0.5.mkp`.
+- Checksum files present: `storcli2-1.0.5.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

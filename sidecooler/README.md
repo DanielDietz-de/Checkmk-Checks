@@ -1,7 +1,7 @@
 # Sidecooler checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p30-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP-based monitoring for Sidecooler rack cooling units via the vendor MIB under `.1.3.6.1.4.1.46984.17`. The package ships seven check plugins covering device status, active alerts, fans, power supplies, warm/cold temperature bands, cold-water supply/return, and the cooling valve.
@@ -64,10 +64,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `sidecooler` version `2.0.4`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `sidecooler` version `2.0.5`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `sidecooler/src/info`; it declares 11 packaged files.
-- Repository MKP artifacts present: `sidecooler-2.0.0.mkp`, `sidecooler-2.0.1.mkp`, `sidecooler-2.0.2.mkp`, `sidecooler-2.0.3.mkp`, `sidecooler-2.0.4.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `sidecooler-2.0.5.mkp`.
+- Checksum files present: `sidecooler-2.0.5.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

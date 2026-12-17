@@ -60,6 +60,33 @@ Non-trivial Python modules should state:
 
 Document public functions, classes, parsers, transport clients, state stores, and normalization helpers when the contract is not self-evident. Describe accepted structures, return values, exceptions, bounds, and mutation.
 
+Keep concise, accurate descriptions even when they are shorter than a generic
+replacement. A word count or a function name expanded into a sentence does not
+establish documentation quality. Review explanations against the implementation,
+including where validation actually happens and when untrusted data becomes safe
+for its intended output context. Preserve existing useful documentation when
+editing a function.
+
+### PowerShell help
+
+Use native comment-based help for non-obvious PowerShell function and script
+contracts. A `<# ... #>` block with `.SYNOPSIS`, `.DESCRIPTION`, and applicable
+parameter or example sections is valid documentation at the beginning or end of
+the function body, or immediately before its declaration. Do not duplicate that
+help with a generic comment before the declaration.
+Both `.ps1` scripts and `.psm1` modules follow this standard. A shebang or
+`#requires` directive describes execution requirements, not the function contract.
+See the [Windows PowerShell 5.1 comment-based help reference](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_comment_based_help?view=powershell-5.1).
+
+### Automated checks and review
+
+The existing gates verify Python syntax, module documentation, generated
+operational references, and the repository's source and security rules. Function
+contract accuracy and rationale remain review responsibilities; there is no
+minimum-word-count rule or automatic function-comment generator. The
+[source-coverage description](CI_ARCHITECTURE.md#source-recognition-and-documentation-checks)
+records which source forms the automated gates inspect.
+
 ### Comments
 
 Comments should explain rationale and invariants, for example:

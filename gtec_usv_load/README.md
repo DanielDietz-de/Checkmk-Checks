@@ -1,7 +1,7 @@
 # Gtec USV Load
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP monitoring for the three-phase output load of gtec uninterruptible power supplies. One service per phase reports the load in percent with configurable WARN/CRIT upper levels.
@@ -52,10 +52,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `gtec_usv_load` version `1.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `gtec_usv_load` version `1.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `gtec_usv_load/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `gtec_usv_load-1.0.0.mkp`, `gtec_usv_load-1.0.1.mkp`, `gtec_usv_load-1.1.0.mkp`, `gtec_usv_load-1.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `gtec_usv_load-1.1.2.mkp`.
+- Checksum files present: `gtec_usv_load-1.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

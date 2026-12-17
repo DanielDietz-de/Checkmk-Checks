@@ -1,5 +1,9 @@
 # s2d_hci_monitoring
 
+<!-- compatibility-badges:start -->
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.5.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue) ![usable until](https://img.shields.io/badge/usable%20until-2.5.99-green)
+<!-- compatibility-badges:end -->
+
 Read-only, production-hardened monitoring for Microsoft Failover Clustering, Storage Spaces Direct (S2D), HCI storage, and optional Hyper-V workloads on Checkmk 2.5.
 
 ## What the package does
@@ -117,10 +121,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `s2d_hci_monitoring` version `1.1.0`; minimum Checkmk version `2.5.0`; maximum asserted version: 2.5.99.
+- Canonical package: `s2d_hci_monitoring` version `1.1.1`; minimum Checkmk version `2.5.0`; maximum asserted version: 2.5.99.
 - Canonical manifest: `s2d_hci_monitoring/src/info`; it declares 21 packaged files.
-- No committed MKP artifact is present; build and validate the package from `src/` before installation.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `s2d_hci_monitoring-1.1.1.mkp`.
+- Checksum files present: `s2d_hci_monitoring-1.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

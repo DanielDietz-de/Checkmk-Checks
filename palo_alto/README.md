@@ -1,7 +1,7 @@
 # Palo Alto enhanced checks
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p4-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 <img width="1364" height="384" alt="grafik" src="https://github.com/user-attachments/assets/a2f186d4-c4ef-4751-9956-af87f72fc23f" />
@@ -67,10 +67,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `palo_alto` version `1.3.2`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `palo_alto` version `1.3.3`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `palo_alto/src/info`; it declares 23 packaged files.
-- Repository MKP artifacts present: `palo_alto-1.0.0.mkp`, `palo_alto-1.0.1.mkp`, `palo_alto-1.1.0.mkp`, `palo_alto-1.1.1.mkp`, `palo_alto-1.2.0.mkp`, `palo_alto-1.3.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `palo_alto-1.3.3.mkp`.
+- Checksum files present: `palo_alto-1.3.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

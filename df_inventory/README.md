@@ -1,7 +1,7 @@
 # Filesystem Inventory
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Adds filesystem ownership data to the Checkmk HW/SW inventory by looking up the owner of each mount point in `/etc/passwd` and collecting their email address. A wrapper for the built-in `mail` notification script then redirects Filesystem service notifications to that owner instead of the normal contact.
@@ -60,10 +60,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `df_inventory` version `2.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `df_inventory` version `2.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `df_inventory/src/info`; it declares 8 packaged files.
-- Repository MKP artifacts present: `df_inventory-1.0.0.mkp`, `df_inventory-1.0.1.mkp`, `df_inventory-1.0.2.mkp`, `df_inventory-2.0.0.mkp`, `df_inventory-2.0.1.mkp`, `df_inventory-2.0.2.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `df_inventory-2.1.2.mkp`.
+- Checksum files present: `df_inventory-2.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,7 +1,7 @@
 # BMC Helix Events notification
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Notification script that forwards Checkmk host and service events to BMC Helix Operations Management at `https://<portal>/events-service/api/v1.0/events`.
@@ -64,10 +64,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `bhome_notify` version `1.2.0`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `bhome_notify` version `1.2.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `bhome_notify/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `bhome_notify-1.0.0.mkp`, `bhome_notify-1.1.0.mkp`, `bhome_notify-1.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `bhome_notify-1.2.1.mkp`.
+- Checksum files present: `bhome_notify-1.2.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

@@ -1,0 +1,55 @@
+title: Certificate file security
+agents: linux, windows
+catalog: os
+license: MIT
+distribution: DanielDietz-de
+description:
+ Evaluates certificate-file metadata from the certificate_hygiene collector.
+ Public certificates are not secrets. A store match does not establish that a
+ file is used, and does not approve an exported private key or PFX copy.
+
+ Unassigned private keys accessible without a supplied password, private keys
+ with unknown protection and no declared use/approval, readable containers without
+ exact-file approval, exposed sensitive files, replaceable candidates and
+ confirmed CA private keys without CA-role approval are CRIT. Encrypted
+ unassigned keys, unverified containers, duplicate private material and legacy
+ certificate parameters are WARN. Declared certificate use enables expiry
+ checks, normally WARN at 30 days and CRIT at 7 days or when invalid.
+ Expired certificates never make their corresponding keys safe.
+
+ Protected host configuration can declare exact file use. Agent Bakery and
+ central Checkmk rules support targeted approved_files: absolute file path,
+ whole-file SHA-256, selected finding_codes, owner, reason and expiry date.
+ Only selected codes are accepted. File content changes, other paths and
+ other codes remain active. Accepted findings retain their original severity,
+ source, owner, reason and inclusive UTC expiry in details and a separate metric.
+ Legacy central approvals without finding_codes keep limited assignment and
+ optional CA/duplicate semantics. Host approval/severity boolean flags are ignored.
+
+ A fully hashed false positive may explicitly accept its own stable content
+ assessment and permission uncertainty. Raw metadata remains present; this
+ does not establish successful parsing. Unknown failures, traversal gaps,
+ timeouts, resource bounds, missing data and stale reports cannot be accepted.
+ Baked declarations apply after deployment and a fresh asynchronous report;
+ removing a Bakery rule does not retroactively edit an agent cache.
+
+ Missing/invalid reports are UNKNOWN. Incomplete or stale coverage is UNKNOWN
+ unless known critical findings remain, in which case security stays CRIT.
+ Output is bounded and escaped, and contains only metadata, never key contents.
+ Metrics count active critical/warning and accepted findings, sensitive candidate files and each
+ material class: certificate-only, accessible without a supplied password,
+ encrypted key, private key with unknown protection and unresolved candidate.
+ Certificate-only means no private key identified in this file; it does not
+ establish that no separate key exists. Encryption envelopes do not establish
+ password strength. Malformed private-key evidence never becomes harmless
+ public-only material.
+
+ Optional filename-index and filesystem findings are combined as a union.
+ A file found by either source is retained; overlapping paths are represented
+ once with both discovery sources. The same key at different paths remains
+ duplicate material. Changes between source observations invalidate approvals
+ and retain confirmed risk with an explicit incomplete-inspection finding.
+inventory:
+ One aggregate service is discovered whenever the agent section is present,
+ including a syntactically invalid section. Configure one narrow host rule
+ named Certificate file hygiene for both aggregate services.

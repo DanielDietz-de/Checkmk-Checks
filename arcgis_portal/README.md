@@ -1,7 +1,7 @@
 # Arcgis Portal Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p18-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for Esri ArcGIS Portal. Authenticates against the portal via `generateToken` and queries the REST API for IdP federation settings and certificate information. Early-stage package: the agent collects data, the check plugin is currently a placeholder.
@@ -51,10 +51,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `arcgis_portal` version `0.0.5`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `arcgis_portal` version `0.0.6`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `arcgis_portal/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `arcgis_portal-0.0.3.mkp`, `arcgis_portal-0.0.4.mkp`, `arcgis_portal-0.0.5.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `arcgis_portal-0.0.6.mkp`.
+- Checksum files present: `arcgis_portal-0.0.6.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

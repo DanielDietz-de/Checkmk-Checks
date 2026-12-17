@@ -1,7 +1,7 @@
 {
   "author": "Kuhn & Rueß GmbH",
   "description": "Monitors Windows volumes that are mounted into a folder (instead of a drive letter). The agent plug-in is deployable via the agent bakery and reports each folder mount; the check evaluates health status and filesystem usage using the standard filesystem rule.\n",
-  "download_url": "https://github.com/kuhn-ruess/Checkmk-Checks/",
+  "download_url": "https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/windows_volumes",
   "files": {
     "agents": [
       "plugins/windows_volumes.ps1"
@@ -19,8 +19,8 @@
   },
   "name": "windows_volumes",
   "title": "Windows Volumes (folder mount points)",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "version.min_required": "2.3.0",
-  "version.packaged": "2.3.0p1",
+  "version.packaged": "2.5.0p9",
   "version.usable_until": null
 }

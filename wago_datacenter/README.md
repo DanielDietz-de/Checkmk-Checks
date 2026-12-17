@@ -1,7 +1,7 @@
 # WAGO Datacenter Signals
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p24-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 SNMP check for WAGO PFC200 controllers used as datacenter signal gateways. Reads a table of free-form signal strings from the WAGO PLC data write area and produces one Checkmk service per signal, with OK/CRIT driven by the first word of the payload.
@@ -41,10 +41,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `wago_datacenter` version `1.2.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `wago_datacenter` version `1.2.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `wago_datacenter/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `wago_datacenter-1.0.0.mkp`, `wago_datacenter-1.1.0.mkp`, `wago_datacenter-1.2.0.mkp`, `wago_datacenter-1.2.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `wago_datacenter-1.2.2.mkp`.
+- Checksum files present: `wago_datacenter-1.2.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

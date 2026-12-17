@@ -1,7 +1,7 @@
 {
   "author": "Kuhn & Rueß GmbH",
   "description": "Configure a Filter and monitor the resulting metrics.\n\n",
-  "download_url": "https://github.com/kuhn-ruess/Checkmk-Checks",
+  "download_url": "https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/sap_cloud_alm",
   "files": {
     "cmk_addons_plugins": [
       "sap_cloud_alm/agent_based/metrics.py",
@@ -12,8 +12,8 @@
   },
   "name": "sap_cloud_alm",
   "title": "SAP Alm Cloud Monitoring",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "version.min_required": "2.4.0p8",
-  "version.packaged": "2.4.0p13",
+  "version.packaged": "2.5.0p9",
   "version.usable_until": null
 }

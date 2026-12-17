@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 
@@ -13,12 +14,15 @@ def _manifest() -> dict[str, object]:
     return ast.literal_eval((root / "src/info").read_text(encoding="utf-8"))
 
 
-def test_manifest_declares_version_1_1_0_and_exact_files() -> None:
+def test_manifest_declares_supported_version_and_exact_files() -> None:
     """Every manifest-owned file must exist and obsolete performance code must be absent."""
 
     root = Path(__file__).resolve().parents[1]
     manifest = _manifest()
-    assert manifest["version"] == "1.1.0"
+    version = manifest["version"]
+    assert isinstance(version, str)
+    assert re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version), version
+    assert tuple(map(int, version.split("."))) >= (1, 1, 0), version
     declared = []
     for category, paths in manifest["files"].items():
         for path in paths:

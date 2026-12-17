@@ -1,7 +1,7 @@
 # Monitoring Linux sensors
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Agent-side plugin that collects CPU temperatures via `lm-sensors` on Linux hosts and evaluates them through the built-in `temperature` check. One `Temperature CPU <core>` service is created per CPU core. The section supersedes `lnx_thermal`, so enabling this plugin disables the built-in thermal check.
@@ -64,10 +64,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `lnx_sensors` version `1.0.5`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `lnx_sensors` version `1.0.6`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `lnx_sensors/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `lnx_sensors-1.0.0.mkp`, `lnx_sensors-1.0.1.mkp`, `lnx_sensors-1.0.2.mkp`, `lnx_sensors-1.0.3.mkp`, `lnx_sensors-1.0.4.mkp`, `lnx_sensors-1.0.5.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `lnx_sensors-1.0.6.mkp`.
+- Checksum files present: `lnx_sensors-1.0.6.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

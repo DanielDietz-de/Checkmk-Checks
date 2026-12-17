@@ -578,10 +578,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `oxidized_backup` version `1.1.1`; minimum Checkmk version `2.4.0b1`; maximum asserted version: 2.5.99.
+- Canonical package: `oxidized_backup` version `1.1.2`; minimum Checkmk version `2.4.0b1`; maximum asserted version: 2.5.99.
 - Canonical manifest: `oxidized_backup/src/info`; it declares 8 packaged files.
-- Repository MKP artifacts present: `oxidized_backup-1.0.0.mkp`, `oxidized_backup-1.0.1.mkp`, `oxidized_backup-1.1.0.mkp`, `oxidized_backup-1.1.1.mkp`.
-- Checksum files present: `oxidized_backup-1.0.0.mkp.sha256`, `oxidized_backup-1.0.1.mkp.sha256`, `oxidized_backup-1.1.0.mkp.sha256`, `oxidized_backup-1.1.1.mkp.sha256`.
+- Repository MKP artifacts present: `oxidized_backup-1.1.2.mkp`.
+- Checksum files present: `oxidized_backup-1.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

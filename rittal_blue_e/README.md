@@ -1,7 +1,7 @@
 # Rittal Blue e+ Cooling Unit Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p25-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Monitors **Rittal Blue e+** cooling units that are connected to a Rittal
@@ -58,10 +58,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `rittal_blue_e` version `1.1.1`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `rittal_blue_e` version `1.1.2`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `rittal_blue_e/src/info`; it declares 5 packaged files.
-- Repository MKP artifacts present: `rittal_blue_e-1.0.0.mkp`, `rittal_blue_e-1.1.0.mkp`, `rittal_blue_e-1.1.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `rittal_blue_e-1.1.2.mkp`.
+- Checksum files present: `rittal_blue_e-1.1.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

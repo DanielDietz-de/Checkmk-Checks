@@ -1,7 +1,7 @@
 # windows_ping
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 PowerShell-based Nagios/MRPE compatible ping check for the Checkmk Windows
@@ -122,10 +122,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `windows_ping` version `1.0.5`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `windows_ping` version `1.0.6`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `windows_ping/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `windows_ping-1.0.1.mkp`, `windows_ping-1.0.2.mkp`, `windows_ping-1.0.3.mkp`, `windows_ping-1.0.4.mkp`, `windows_ping-1.0.5.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `windows_ping-1.0.6.mkp`.
+- Checksum files present: `windows_ping-1.0.6.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

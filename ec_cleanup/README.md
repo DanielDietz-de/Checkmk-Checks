@@ -1,7 +1,7 @@
 # EC Cleanup Script
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Command-line helper for the Checkmk Event Console. It finds open Event Console events whose corresponding Checkmk host or service is already back to OK and can archive exactly those events.
@@ -86,10 +86,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `ec_cleanup` version `1.0.6`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `ec_cleanup` version `1.0.7`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `ec_cleanup/src/info`; it declares 1 packaged files.
-- Repository MKP artifacts present: `ec_cleanup-1.0.0.mkp`, `ec_cleanup-1.0.1.mkp`, `ec_cleanup-1.0.2.mkp`, `ec_cleanup-1.0.3.mkp`, `ec_cleanup-1.0.4.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `ec_cleanup-1.0.7.mkp`.
+- Checksum files present: `ec_cleanup-1.0.7.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

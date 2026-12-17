@@ -1,7 +1,7 @@
 # SAP Alm Cloud Monitoring
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p8-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p13-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0p8-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that pulls metrics from the SAP Cloud ALM (Application Lifecycle Management) Analytics OData API and turns each returned metric into a Checkmk service. Users configure an OData `$filter` expression to select which metrics the host should monitor.
@@ -64,10 +64,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `sap_cloud_alm` version `1.0.1`; minimum Checkmk version `2.4.0p8`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `sap_cloud_alm` version `1.0.2`; minimum Checkmk version `2.4.0p8`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `sap_cloud_alm/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `sap_alm_cloud-1.0.0-dev1.mkp`, `sap_cloud_alm-1.0.0-dev2.mkp`, `sap_cloud_alm-1.0.0-dev3.mkp`, `sap_cloud_alm-1.0.0-dev4.mkp`, `sap_cloud_alm-1.0.0.mkp`, `sap_cloud_alm-1.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `sap_cloud_alm-1.0.2.mkp`.
+- Checksum files present: `sap_cloud_alm-1.0.2.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

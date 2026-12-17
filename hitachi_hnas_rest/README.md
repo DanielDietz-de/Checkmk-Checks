@@ -1,7 +1,7 @@
 # Hitachi HNAS via REST API
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p18-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.4.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent based monitoring of Hitachi NAS (HNAS) systems using the
@@ -41,10 +41,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `hitachi_hnas_rest` version `1.0.2`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `hitachi_hnas_rest` version `1.0.3`; minimum Checkmk version `2.4.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `hitachi_hnas_rest/src/info`; it declares 19 packaged files.
-- Repository MKP artifacts present: `hitachi_hnas_rest-1.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `hitachi_hnas_rest-1.0.3.mkp`.
+- Checksum files present: `hitachi_hnas_rest-1.0.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

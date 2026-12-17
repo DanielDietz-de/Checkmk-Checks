@@ -1,7 +1,7 @@
 # Agent JSON
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p9-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that queries one or more application-health endpoints and converts a strictly validated JSON document into safely escaped Checkmk local checks.
@@ -101,10 +101,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `agent_json` version `2.3.0`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `agent_json` version `2.3.1`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `agent_json/src/info`; it declares 3 packaged files.
-- Repository MKP artifacts present: `agent_json-2.0.0.mkp`, `agent_json-2.0.1.mkp`, `agent_json-2.1.0.mkp`, `agent_json-2.1.1.mkp`, `agent_json-2.1.2.mkp`, `agent_json-2.2.0.mkp` (additional historical artifacts omitted).
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `agent_json-2.3.1.mkp`.
+- Checksum files present: `agent_json-2.3.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

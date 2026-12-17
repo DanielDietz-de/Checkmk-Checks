@@ -1,7 +1,7 @@
 # Cherwell notification script
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0p7-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0b1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Notification script that creates incidents in Ivanti Service Management (formerly Cherwell) and can acknowledge a related Checkmk Event Console problem with the returned incident number.
@@ -102,10 +102,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `cherwell_notify` version `2.1.0`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `cherwell_notify` version `2.1.1`; minimum Checkmk version `2.3.0b1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `cherwell_notify/src/info`; it declares 2 packaged files.
-- Repository MKP artifacts present: `cherwell_notify-2.0.0.mkp`, `cherwell_notify-2.0.1.mkp`, `cherwell_notify-2.0.2.mkp`, `cherwell_notify-2.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `cherwell_notify-2.1.1.mkp`.
+- Checksum files present: `cherwell_notify-2.1.1.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

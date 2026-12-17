@@ -1,7 +1,7 @@
 # Count the Value of Service Perfdata Metrics
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.3.0p25-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0p1-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent that sums a named performance-data metric across Checkmk services matched by a Livestatus-style filter and exposes the total as its own Checkmk service.
@@ -62,10 +62,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `service_metric_counter` version `2.0.2`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `service_metric_counter` version `2.0.3`; minimum Checkmk version `2.3.0p1`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `service_metric_counter/src/info`; it declares 4 packaged files.
-- Repository MKP artifacts present: `service_metric_counter-1.2.0.mkp`, `service_metric_counter-1.2.1.mkp`, `service_metric_counter-1.2.2.mkp`, `service_metric_counter-2.0.0.mkp`, `service_metric_counter-2.0.1.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `service_metric_counter-2.0.3.mkp`.
+- Checksum files present: `service_metric_counter-2.0.3.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components

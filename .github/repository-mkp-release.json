@@ -1,6 +1,6 @@
 {
-  "bump_versions": true,
-  "completed": false,
+  "bump_versions": false,
+  "completed": true,
   "packaged_version": "2.5.0p9",
   "preserve_versions": [
     "acgateway",

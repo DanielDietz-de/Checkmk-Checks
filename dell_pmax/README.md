@@ -1,7 +1,7 @@
 # DELL EMC PowerMax
 
 <!-- compatibility-badges:start -->
-![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.4.0-blue)
+![Checkmk min](https://img.shields.io/badge/Checkmk%20min-2.3.0-2f4f4f) ![packaged](https://img.shields.io/badge/packaged-2.5.0p9-blue)
 <!-- compatibility-badges:end -->
 
 Special agent for Dell EMC PowerMax (VMAX) arrays. It talks to the Unisphere for PowerMax REST API and produces services for Unisphere version, JVM/CPU/memory stats of the Unisphere server, server- and array-level alerts, and storage resource pool usage. TLS certificate verification is enabled by default, with support for a private CA bundle and an explicit temporary compatibility opt-out. This is a modernised port of the `dellpmax-agent` plugin originally published on the Checkmk Exchange by Mario Schwab and Achim Geisler.
@@ -75,10 +75,10 @@ This section is generated from the canonical manifest and current source tree. E
 
 ### Installation
 
-- Canonical package: `dell_pmax` version `2.0.4`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
+- Canonical package: `dell_pmax` version `2.0.5`; minimum Checkmk version `2.3.0`; maximum asserted version: not asserted; validate on the target release.
 - Canonical manifest: `dell_pmax/src/info`; it declares 8 packaged files.
-- Repository MKP artifacts present: `dell_pmax-1.0.1.mkp`, `dell_pmax-2.0.0.mkp`, `dell_pmax-2.0.1.mkp`, `dell_pmax-2.0.2.mkp`, `dell_pmax-2.0.3.mkp`.
-- No committed checksum file is present; do not distribute an unverified locally built artifact.
+- Repository MKP artifacts present: `dell_pmax-2.0.5.mkp`.
+- Checksum files present: `dell_pmax-2.0.5.mkp.sha256`.
 - Source under `src/` is authoritative; generated MKP files and this reference must match it.
 
 ### Configuration and components
