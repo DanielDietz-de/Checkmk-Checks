@@ -1,0 +1,15 @@
+title: Zeek operating system process telemetry
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ Optional CPU percentage per core, resident bytes and open file descriptors. New processes need two samples for a CPU rate.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 85 and 98 percent CPU limits and 180 second telemetry age.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+item:
+ Stable Zeek peer identifier.
+inventory:
+ One per peer when process telemetry is enabled.

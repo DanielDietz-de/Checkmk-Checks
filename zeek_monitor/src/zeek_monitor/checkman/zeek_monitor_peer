@@ -1,0 +1,15 @@
+title: Zeek heartbeat, memory and active connections
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ Interval packet and event counts, memory and active TCP, UDP and ICMP connections. Stale or missing reports are CRIT.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 660 second heartbeat limit.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+item:
+ Stable Zeek peer identifier.
+inventory:
+ One service per observed or expected peer.

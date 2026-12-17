@@ -1,0 +1,15 @@
+title: Zeek live capture drops and lag
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ Interval drop percentage and optional packet lag. An idle interval has no percentage. Missing counters do not imply zero loss.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 0.1 and 1 percent drop limits and 1 and 5 second lag limits.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+item:
+ Stable Zeek peer identifier.
+inventory:
+ One service per live or explicitly expected capture source.

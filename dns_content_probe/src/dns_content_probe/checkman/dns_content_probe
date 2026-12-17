@@ -1,0 +1,15 @@
+title: Controlled UDP and TCP DNS response content
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_dns_content_probe} through the Linux Agent Bakery rule or manually.
+ All eight answers must match. A wrong answer, timeout, transport failure or SERVFAIL is CRIT. NXDOMAIN is only valid for a designated negative probe or an intentionally blocked name.
+ Maximum sample age in seconds defaults to 180. Warning latency in milliseconds defaults to 500. Critical latency in milliseconds defaults to 1000.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+item:
+ Stable observation identifier supplied by the collector.
+inventory:
+ One service per reported identifier. Keep previously known services until removal is reviewed.

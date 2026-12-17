@@ -1,0 +1,16 @@
+{'author': 'Daniel Dietz',
+ 'name': 'dns_content_probe',
+ 'title': 'DNS response content probe',
+ 'description': 'Check four controlled DNS names over both UDP and TCP, including the policy response and an '
+                'unaffected neighbour.',
+ 'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/dns_content_probe',
+ 'version': '1.0.0',
+ 'version.min_required': '2.4.0p34',
+ 'version.packaged': '2.5.0p9',
+ 'version.usable_until': '2.5.99',
+ 'files': {'agents': ['config/dns_content_probe.json', 'plugins/mk_dns_content_probe'],
+           'cmk_addons_plugins': ['dns_content_probe/agent_based/dns_content_probe.py',
+                                  'dns_content_probe/checkman/dns_content_coverage',
+                                  'dns_content_probe/checkman/dns_content_probe',
+                                  'dns_content_probe/rulesets/dns_content_probe.py'],
+           'lib': ['python3/cmk/base/cee/plugins/bakery/dns_content_probe.py']}}

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Read-only Checkmk Linux agent plug-in for dnsdist backend health.
+
+Trust only a protected local configuration. Emit bounded numeric observations,
+never names, paths, response bodies, credentials or exception details. The
+agent runs once per poll. A failed input must preserve its service in discovery.
+"""
+import json
+import math
+import re
+import os
+import signal
+import stat
+import time
+import http.client
+
+CONFIG = "/etc/check_mk/dnsdist_backends.json"
+
+
+def _unique(pairs):
+    """Reject duplicate keys rather than silently accepting a different configuration."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def _load(path, private=False, raw=False):
+    """Open once without following final symlinks. Never block on a FIFO."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (0o077 if private else 0o022)
+                or info.st_uid not in (0, os.geteuid())):
+            raise ValueError
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError
+    return data if raw else json.loads(data, object_pairs_hook=_unique)
+
+
+def _count(v, maximum=2**64 - 1):
+    """Accept integer counters without lossy float coercion."""
+    if type(v) is not int or not 0 <= v <= maximum:
+        raise ValueError
+    return v
+
+
+class _Expired(Exception):
+    """End the entire sample, including any independently collected tables."""
+
+
+def _deadline(*_):
+    """Bound even a connection that remains active by trickling bytes."""
+    raise _Expired
+
+
+def _name(value):
+    """Bound inventory identifiers before exposing them as Checkmk items."""
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_\[\]:][a-zA-Z0-9_.:\[\]-]{0,159}", value):
+        raise ValueError
+    return value
+
+
+def _attempt(function, *args):
+    """Isolate a failed observation without inventing a healthy fallback."""
+    try:
+        return function(*args)
+    except (OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError, http.client.HTTPException):
+        return None
+
+
+def _api(cfg, suffix):
+    """Use only the component's local read API. Never redirect or use proxies."""
+    key = cfg["key"]
+    port = _count(cfg["port"], 65535)
+    if (port < 1024 or not isinstance(key, str) or key.startswith("REPLACE")
+            or not 1 <= len(key) <= 512 or any(not 33 <= ord(c) <= 126 for c in key)):
+        raise ValueError
+    con = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+    try:
+        con.request("GET", "/api/v1/servers/localhost" + suffix,
+                    headers={"X-API-Key": key, "Accept": "application/json"})
+        response = con.getresponse()
+        if response.status != 200:
+            raise ValueError
+        body = response.read(2_000_001)
+        if len(body) > 2_000_000:
+            raise ValueError
+        return json.loads(body, object_pairs_hook=_unique)
+    finally:
+        con.close()
+
+
+def collect(cfg):
+    """Publish a stable item per backend and an independent aggregate."""
+    minimum = _count(cfg["minimum"], 1024)
+    servers = _api(cfg, "")["servers"]
+    if not minimum or not isinstance(servers, list) or len(servers) > 1024:
+        raise ValueError
+    members = {}
+    seen = set()
+    for server in servers:
+        item = _name(server.get("name") or server.get("address"))
+        state = server["state"].lower()
+        rate = server["qps"]
+        if (item in members or state not in ("up", "down") or type(rate) not in (float, int)
+                or not math.isfinite(rate) or not 0 <= rate <= 1e12):
+            raise ValueError
+        if "id" in server:
+            if server["id"] in seen:
+                raise ValueError
+            seen.add(server["id"])
+        members[item] = [int(state == "up"), round(rate, 3)]
+    up = sum(v[0] for v in members.values())
+    rate = round(sum(v[1] for v in members.values()), 3)
+    return {"pool": {"-": [up, len(members), minimum, rate]}, "members": members}
+
+def _snapshot():
+    """Only nonsecret configuration comes from the Bakery."""
+    cfg = _load(CONFIG)
+    if type(cfg) is not dict or set(cfg) != {"port", "minimum"}:
+        raise ValueError
+    cfg["key"] = _load("/etc/check_mk/dnsdist_backends.key", private=True, raw=True).decode("ascii").rstrip("\r\n")
+    return collect(cfg)
+
+
+def main():
+    """Write a bounded, versioned agent section on every invocation, even on failure."""
+    signal.signal(signal.SIGALRM, _deadline)
+    signal.alarm(4)
+    try:
+        data = _attempt(_snapshot)
+        raw = json.dumps([1, int(time.time()), data], allow_nan=False, separators=(",", ":"))
+        if len(raw) > 524288:
+            raw = "null"
+    except (_Expired, OSError, ValueError, RecursionError):
+        raw = "null"
+    finally:
+        signal.alarm(0)
+    print("<<<dnsdist_backends:sep(0)>>>")
+    print(raw)
+
+
+if __name__ == "__main__":
+    main()

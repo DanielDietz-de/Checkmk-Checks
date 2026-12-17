@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Read-only Checkmk Linux agent plug-in for Zeek standalone and cluster monitoring.
+
+Trust only a protected local configuration. Emit bounded numeric observations,
+never event content, paths, response bodies, credentials or exception details. The
+agent runs once per poll. A failed input must preserve its service in discovery.
+"""
+import json
+import re
+import os
+import signal
+import stat
+import time
+import math
+from pathlib import Path
+
+CONFIG = "/etc/check_mk/zeek_monitor.json"
+
+
+def _unique(pairs):
+    """Reject duplicate keys rather than silently accepting a different configuration."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def _load(path, private=False, raw=False):
+    """Open once without following final symlinks. Never block on a FIFO."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (0o077 if private else 0o022)
+                or info.st_uid not in (0, os.geteuid())):
+            raise ValueError
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError
+    return data if raw else json.loads(data, object_pairs_hook=_unique)
+
+
+def _count(v, maximum=2**64 - 1):
+    """Accept integer counters without lossy float coercion."""
+    if type(v) is not int or not 0 <= v <= maximum:
+        raise ValueError
+    return v
+
+
+class _Expired(Exception):
+    """End the entire sample, including any independently collected tables."""
+
+
+def _deadline(*_):
+    """Bound the entire local sample including slow or oversized logs."""
+    raise _Expired
+
+
+def _attempt(function, *args):
+    """Isolate a failed observation without inventing a healthy fallback."""
+    try:
+        return function(*args)
+    except (OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError):
+        return None
+
+
+def _name(value):
+    """Only allow short, non-path item identifiers on the wire."""
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,95}", value):
+        raise ValueError
+    return value
+
+
+def _validate(cfg):
+    """Keep deployment and host settings identical, including inventory bounds."""
+    keys = {"directory", "expected_peers", "expected_captures", "minimum_captures",
+            "discover_logs", "required_logs", "telemetry", "capture_loss"}
+    if type(cfg) is not dict or set(cfg) != keys:
+        raise ValueError
+    path = cfg["directory"]
+    if (not isinstance(path, str) or not 1 < len(path) <= 512 or not path.startswith("/")
+            or ".." in Path(path).parts or not path.isprintable() or Path(path).parent == Path(path)):
+        raise ValueError
+    for key in ("expected_peers", "expected_captures", "required_logs"):
+        items = cfg[key]
+        if (type(items) is not list or len(items) > 256 or
+                len({_name(item) for item in items}) != len(items)):
+            raise ValueError
+    if type(cfg["minimum_captures"]) is not int or not 0 <= cfg["minimum_captures"] <= 256:
+        raise ValueError
+    for key in ("telemetry", "capture_loss", "discover_logs"):
+        if type(cfg[key]) is not bool:
+            raise ValueError
+
+
+def _records(directory, name, limit, *, processes=False):
+    """Parse current Zeek JSON Lines or native tab-separated logs.
+
+    Pin the inode, use its original length and recover TSV fields from the
+    header even for a large log. Skip the first cut row and a writer's final
+    unfinished line. Malformed complete records invalidate this source.
+    """
+    fd = os.open(name + ".log", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError
+        fields = None
+        if stream.peek(1)[:1] == b"#":
+            for _ in range(16):
+                header = stream.readline(8192)
+                if header.startswith(b"#fields\t"):
+                    fields = header.rstrip(b"\r\n").decode().split("\t")[1:]
+                    if len(set(fields)) != len(fields):
+                        raise ValueError
+                    break
+            if not fields:
+                raise ValueError
+        end = info.st_size
+        start = max(0, end - limit)
+        stream.seek(max(0, start - 1))
+        if start and stream.read(1) != b"\n":
+            stream.readline(limit)
+        while stream.tell() < end:
+            line = stream.readline(min(65537, end - stream.tell()))
+            if len(line) > 65536:
+                raise ValueError
+            if not line.endswith(b"\n"):
+                break
+            if line.startswith(b"#") or not line.strip():
+                continue
+            if processes and b"process_" not in line:
+                continue
+            if fields is None:
+                obj = json.loads(line, object_pairs_hook=_unique)
+                if type(obj) is not dict:
+                    raise ValueError
+                yield obj
+            else:
+                cells = line.rstrip(b"\r\n").decode().split("\t")
+                if len(cells) != len(fields):
+                    raise ValueError
+                obj = {}
+                for key, cell in zip(fields, cells):
+                    if cell == "-":
+                        continue
+                    if key in ("ts", "pkt_lag", "percent_lost", "value"):
+                        obj[key] = float(cell)
+                    elif key in COUNTERS:
+                        obj[key] = int(cell)
+                    else:
+                        obj[key] = cell
+                yield obj
+
+
+STATS = ("mem", "events_proc", "active_tcp_conns", "active_udp_conns",
+         "active_icmp_conns", "pkts_proc")
+COUNTERS = set(STATS) | {"pkts_dropped", "acks", "gaps"}
+PROCESS = ("process_cpu_user_seconds_total", "process_cpu_system_seconds_total",
+           "process_start_time_seconds", "process_resident_memory_bytes", "process_open_fds")
+
+
+def _number(value):
+    """Reject booleans, negative values, infinities and unbounded numbers."""
+    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value < 2**64:
+        raise ValueError
+    return value
+
+
+def _identity(obj):
+    stamp = _number(obj["ts"])
+    if not 1 <= stamp <= time.time() + 5:
+        raise ValueError
+    return _name(obj["peer"]), stamp
+
+
+def _latest(directory, source):
+    """Use event time, not interleaving order on a cluster logger."""
+    latest = {}
+    for record in _records(directory, source, 4_194_304):
+        peer, stamp = _identity(record)
+        if peer in latest:
+            if latest[peer]["ts"] == stamp and latest[peer] != record:
+                raise ValueError
+            if latest[peer]["ts"] >= stamp:
+                continue
+        if peer not in latest and len(latest) >= 256:
+            raise ValueError
+        latest[peer] = record
+    if not latest:
+        raise ValueError
+    return latest
+
+
+def _peer(obj):
+    return [int(obj["ts"]), *(_count(obj[key]) for key in STATS)]
+
+
+def _capture(obj):
+    """Packet counters are deltas from a single Zeek sampling interval."""
+    lag = obj.get("pkt_lag")
+    return [int(obj["ts"]), _count(obj["pkts_proc"]), _count(obj["pkts_dropped"]),
+            int(lag is not None), _number(lag) if lag is not None else 0]
+
+
+def _loss(obj):
+    return [int(obj["ts"]), _count(obj["acks"]), _count(obj["gaps"]), _number(obj["percent_lost"])]
+
+
+def _measurement(samples):
+    """Derive one-core CPU percent only from consecutive snapshots of one process."""
+    stamps = sorted(samples, reverse=True)
+    latest = samples[stamps[0]]
+    user, system, started, rss, fds = (latest[key] for key in PROCESS)
+    if not 0 < started <= stamps[0] + 5 or not float(rss).is_integer() or not float(fds).is_integer():
+        raise ValueError
+    cpu, ready = 0, 0
+    if len(stamps) > 1:
+        previous = samples[stamps[1]]
+        if all(key in previous for key in PROCESS) and previous[PROCESS[2]] == started:
+            delta = user - previous[PROCESS[0]] + system - previous[PROCESS[1]]
+            if user < previous[PROCESS[0]] or system < previous[PROCESS[1]]:
+                raise ValueError
+            cpu = 100 * delta / (stamps[0] - stamps[1])
+            ready = 1
+    return [int(stamps[0]), int(rss), int(fds), ready, cpu]
+
+
+def _processes(directory):
+    """Retain at most two process snapshots per peer. Ignore event labels."""
+    data = {}
+    for obj in _records(directory, "telemetry", 16_777_216, processes=True):
+        key = obj["name"]
+        if key not in PROCESS:
+            continue
+        peer, stamp = _identity(obj)
+        samples = data.setdefault(peer, {})
+        if len(data) > 256:
+            raise ValueError
+        values = samples.setdefault(stamp, {})
+        if key in values and values[key] != obj["value"]:
+            raise ValueError
+        values[key] = _number(obj["value"])
+        if len(samples) > 2:
+            del samples[min(samples)]
+    if not data:
+        raise ValueError
+    return {peer: _attempt(_measurement, samples) for peer, samples in data.items()}
+
+
+def _logs(directory, cfg):
+    """Discover stream names and metadata only. Never read protocol payloads."""
+    required = set(cfg["required_logs"])
+    results = {name: [0, 0, 1] for name in required}
+    if cfg["discover_logs"]:
+        with os.scandir(directory) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 4096:
+                    raise ValueError
+                name = entry.name.removesuffix(".log")
+                if name == entry.name or name in {"stats", "telemetry", "capture_loss", "stdout", "stderr"}:
+                    continue
+                if _attempt(_name, name) and entry.is_file(follow_symlinks=False):
+                    results.setdefault(name, None)
+                if len(results) > 512:
+                    raise ValueError
+    for name in results:
+        try:
+            info = os.stat(name + ".log", dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            results[name] = None
+        else:
+            results[name] = [int(info.st_mtime), info.st_size, int(name in required)]
+    return results
+
+
+def collect(cfg):
+    """Acquire one trusted current directory and keep optional failures isolated."""
+    _validate(cfg)
+    directory = os.open(cfg["directory"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        stats = _attempt(_latest, directory, "stats")
+        peers = captures = None
+        if stats is not None:
+            peers = {p: _attempt(_peer, row) for p, row in stats.items()}
+            captures = {p: _attempt(_capture, row) for p, row in stats.items()
+                        if "pkts_dropped" in row or "pkt_lag" in row}
+            for p in cfg["expected_captures"]:
+                captures.setdefault(p, None if p in stats else [0] * 5)
+            for p in cfg["expected_peers"] + cfg["expected_captures"]:
+                peers.setdefault(p, [0] * 7)
+        processes, loss = {}, {}
+        if cfg["telemetry"]:
+            processes = _attempt(_processes, directory)
+            if processes is not None:
+                for p in peers or {}:
+                    processes.setdefault(p, [0] * 5)
+        if cfg["capture_loss"]:
+            records = _attempt(_latest, directory, "capture_loss")
+            loss = None if records is None else {p: _attempt(_loss, row) for p, row in records.items()}
+            if loss is not None:
+                for p in captures or {}:
+                    loss.setdefault(p, [0] * 4)
+        return {"cluster": {"-": [cfg["minimum_captures"], int(cfg["telemetry"]), int(cfg["capture_loss"])]},
+                "peers": peers, "captures": captures, "processes": processes, "loss": loss,
+                "logs": _attempt(_logs, directory, cfg)}
+    finally:
+        os.close(directory)
+
+
+def _snapshot():
+    """Only nonsecret configuration comes from the Bakery."""
+    return collect(_load(CONFIG))
+
+
+def main():
+    """Write a bounded, versioned agent section on every invocation, even on failure."""
+    signal.signal(signal.SIGALRM, _deadline)
+    signal.alarm(6)
+    try:
+        data = _attempt(_snapshot)
+        raw = json.dumps([1, int(time.time()), data], allow_nan=False, separators=(",", ":"))
+        if len(raw) > 524288:
+            raw = "null"
+    except (_Expired, OSError, ValueError, RecursionError):
+        raw = "null"
+    finally:
+        signal.alarm(0)
+    print("<<<zeek_monitor:sep(0)>>>")
+    print(raw)
+
+
+if __name__ == "__main__":
+    main()

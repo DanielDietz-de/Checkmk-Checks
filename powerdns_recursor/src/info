@@ -1,0 +1,16 @@
+{'author': 'Daniel Dietz',
+ 'name': 'powerdns_recursor',
+ 'title': 'PowerDNS Recursor and RPZ',
+ 'description': 'Monitor Recursor DNS and cache counters plus the loaded serial, records and failed transfers of each '
+                'discovered RPZ.',
+ 'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/powerdns_recursor',
+ 'version': '1.0.0',
+ 'version.min_required': '2.4.0p34',
+ 'version.packaged': '2.5.0p9',
+ 'version.usable_until': '2.5.99',
+ 'files': {'agents': ['config/powerdns_recursor.json', 'plugins/mk_powerdns_recursor'],
+           'cmk_addons_plugins': ['powerdns_recursor/agent_based/powerdns_recursor.py',
+                                  'powerdns_recursor/checkman/powerdns_recursor',
+                                  'powerdns_recursor/checkman/powerdns_recursor_rpz',
+                                  'powerdns_recursor/rulesets/powerdns_recursor.py'],
+           'lib': ['python3/cmk/base/cee/plugins/bakery/powerdns_recursor.py']}}

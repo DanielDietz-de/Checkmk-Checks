@@ -1,0 +1,13 @@
+title: Backend availability and aggregate queries per second
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_dnsdist_backends} through the Linux Agent Bakery rule or manually.
+ No reachable backend is CRIT. Fewer than the configured minimum or any down backend is WARN. Extra healthy backends are discovered without editing a count. Rates exclude frontend cache hits.
+ Maximum sample age in seconds defaults to 180.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+inventory:
+ One service when the matching agent section is present.

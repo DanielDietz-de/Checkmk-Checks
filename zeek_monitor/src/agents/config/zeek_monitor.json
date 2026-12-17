@@ -1,0 +1,10 @@
+{
+  "directory": "/opt/zeek/logs/current",
+  "expected_peers": [],
+  "expected_captures": [],
+  "minimum_captures": 0,
+  "discover_logs": true,
+  "required_logs": [],
+  "telemetry": false,
+  "capture_loss": false
+}

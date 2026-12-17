@@ -1,0 +1,15 @@
+title: Zeek log stream activity
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_monitor} through the Linux Agent Bakery rule or manually.
+ Size and modification age by log stem. Only explicitly required streams alert on age or absence. Protocol payloads are never read.
+ Use the {Zeek standalone and cluster thresholds} host rule to override
+ the default 600 and 1800 second age limits for required streams.
+ A corrupt source or an expired agent snapshot returns UNKNOWN.
+item:
+ Log file stem without the .log suffix.
+inventory:
+ One service per selected or automatically discovered log stream.

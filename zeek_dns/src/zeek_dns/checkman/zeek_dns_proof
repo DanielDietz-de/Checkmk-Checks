@@ -1,0 +1,15 @@
+title: Age of the expected DNS canary in Zeek
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_zeek_dns} through the Linux Agent Bakery rule or manually.
+ The last matching proof older than 90 seconds is WARN and older than 180 seconds CRIT. No correct proof in the bounded current log is CRIT. Only the exact configured source, resolver, query pattern, type, port and answer count.
+ Maximum sample age in seconds defaults to 180. Warning drop rate in basis points defaults to 10. Critical drop rate in basis points defaults to 100. Warning canary age in seconds defaults to 90. Critical canary age in seconds defaults to 180.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+item:
+ Stable observation identifier supplied by the collector.
+inventory:
+ One service per reported identifier. Keep previously known services until removal is reviewed.

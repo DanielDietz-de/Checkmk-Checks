@@ -1,0 +1,13 @@
+title: Coverage of configured DNS probes
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_dns_content_probe} through the Linux Agent Bakery rule or manually.
+ Discover one coverage service even when configuration is invalid. The target count is OK for one to four valid definitions. Check each item for response correctness.
+ Maximum sample age in seconds defaults to 180. Warning latency in milliseconds defaults to 500. Critical latency in milliseconds defaults to 1000.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+inventory:
+ One service when the matching agent section is present.

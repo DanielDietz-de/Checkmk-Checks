@@ -1,0 +1,17 @@
+{'author': 'Daniel Dietz',
+ 'name': 'dns_policy_status',
+ 'title': 'DNS policy writer and enforcement',
+ 'description': 'Read an independent DNS policy health report to monitor writer exclusivity, expiry and verified '
+                'enforcement on every expected resolver.',
+ 'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/dns_policy_status',
+ 'version': '1.0.0',
+ 'version.min_required': '2.4.0p34',
+ 'version.packaged': '2.5.0p9',
+ 'version.usable_until': '2.5.99',
+ 'files': {'agents': ['config/dns_policy_status.json', 'plugins/mk_dns_policy_status'],
+           'cmk_addons_plugins': ['dns_policy_status/agent_based/dns_policy_status.py',
+                                  'dns_policy_status/checkman/dns_policy_effect',
+                                  'dns_policy_status/checkman/dns_policy_node',
+                                  'dns_policy_status/checkman/dns_policy_writer',
+                                  'dns_policy_status/rulesets/dns_policy_status.py'],
+           'lib': ['python3/cmk/base/cee/plugins/bakery/dns_policy_status.py']}}

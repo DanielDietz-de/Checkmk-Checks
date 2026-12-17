@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Read-only Checkmk Linux agent plug-in for DNS response content probe.
+
+Trust only a protected local configuration. Emit bounded numeric observations,
+never names, paths, response bodies, credentials or exception details. The
+agent runs once per poll. A failed input must preserve its service in discovery.
+"""
+import json
+import re
+import os
+import signal
+import stat
+import time
+import asyncio
+import ipaddress
+import secrets
+import socket
+import struct
+
+CONFIG = "/etc/check_mk/dns_content_probe.json"
+
+
+def _unique(pairs):
+    """Reject duplicate keys rather than silently accepting a different configuration."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def _load(path, private=False, raw=False):
+    """Open once without following final symlinks. Never block on a FIFO."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (0o077 if private else 0o022)
+                or info.st_uid not in (0, os.geteuid())):
+            raise ValueError
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError
+    return data if raw else json.loads(data, object_pairs_hook=_unique)
+
+
+class _Expired(Exception):
+    """End the entire sample, including any independently collected tables."""
+
+
+def _deadline(*_):
+    """Bound even a connection that remains active by trickling bytes."""
+    raise _Expired
+
+
+def _name(value):
+    """Bound inventory identifiers before exposing them as Checkmk items."""
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_\[\]:][a-zA-Z0-9_.:\[\]-]{0,159}", value):
+        raise ValueError
+    return value
+
+
+def _attempt(function, *args):
+    """Isolate a failed observation without inventing a healthy fallback."""
+    try:
+        return function(*args)
+    except (OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError):
+        return None
+
+
+def _zone(cfg):
+    """Accept operator-controlled DNS suffixes with at least two valid host labels."""
+    zone = cfg["zone"].lower().removesuffix(".")
+    if (len(zone) > 160 or "." not in zone or
+            not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s)
+                    for s in zone.split("."))):
+        raise ValueError
+    return zone
+
+
+NETWORKS = [ipaddress.ip_network(n) for n in
+            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")]
+
+
+def target(value):
+    """Require an explicit RFC 1918 or loopback IPv4 destination without resolving it."""
+    if not isinstance(value, str):
+        raise ValueError
+    ip = ipaddress.IPv4Address(value)
+    if not any(ip in prefix for prefix in NETWORKS):
+        raise ValueError("Private IPv4 addresses only")
+    return str(ip)
+
+
+def packet(name):
+    """Send one recursive A question with a random transaction ID."""
+    ident = secrets.randbits(16)
+    wire = b"".join(bytes((len(label),)) + label.encode('ascii') for label in name.split('.'))
+    return struct.pack('!HHHHHH', ident, 0x0100, 1, 0, 0, 0) + wire + b'\0\0\1\0\1'
+
+
+def decode_name(msg, pos):
+    """Bound offsets and pointer hops on untrusted DNS packets."""
+    labels, seen, end = [], set(), None
+    for _ in range(128):
+        if pos in seen or pos >= len(msg):
+            raise ValueError()
+        seen.add(pos)
+        n = msg[pos]
+        pos += 1
+        if n == 0:
+            return b".".join(labels).lower(), end or pos
+        if n & 0xC0 == 0xC0:
+            end = end or (pos + 1)
+            pos = ((n & 0x3F) << 8) | msg[pos]
+        elif n <= 63 and pos + n <= len(msg):
+            labels.append(msg[pos:pos+n])
+            pos += n
+        else:
+            raise ValueError()
+    raise ValueError()
+
+
+def classify(q, r, negative, expected):
+    """Validate the transaction, question, RCODE and exact expected A content."""
+    ident, flags, nq, na, _, _ = struct.unpack_from('!HHHHHH', r)
+    if (r[:2] != q[:2] or flags & 0xFA00 != 0x8000 or nq != 1
+            or r[12:len(q)].lower() != q[12:].lower()):
+        return "wrong"
+    rcode = flags & 15
+    if rcode == 2:
+        return "servfail"
+    if negative:
+        return "ok" if rcode == 3 and na == 0 else "wrong"
+    if rcode != 0 or na != 1:
+        return "wrong"
+    owner, pos = decode_name(r, len(q))
+    typ, cls, _, size = struct.unpack_from('!HHIH', r, pos)
+    return ("ok" if typ == 1 and cls == 1 and size == 4 and owner == decode_name(q, 12)[0]
+            and r[pos+10:pos+14] == socket.inet_aton(expected) else "wrong")
+
+
+async def query(server, port, name, tcp, negative, expected):
+    """One request with a hard timeout and no transport fallback or retry."""
+    q = packet(name)
+    start = time.perf_counter()
+    try:
+        async with asyncio.timeout(1.0):
+            if tcp:
+                reader, writer = await asyncio.open_connection(server, port, family=socket.AF_INET)
+                try:
+                    writer.write(struct.pack('!H', len(q)) + q)
+                    await writer.drain()
+                    n, = struct.unpack('!H', await reader.readexactly(2))
+                    r = await reader.readexactly(n)
+                finally:
+                    writer.close()
+            else:
+                loop = asyncio.get_running_loop()
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.setblocking(False)
+                    await loop.sock_connect(sock, (server, port))
+                    await loop.sock_sendall(sock, q)
+                    r = await loop.sock_recv(sock, 65535)
+            result = classify(q, r, negative, expected)
+    except TimeoutError:
+        result = "timeout"
+    except (OSError, EOFError):
+        result = "transport_error"
+    except (ValueError, IndexError, struct.error):
+        result = "wrong"
+    return result, round((time.perf_counter() - start) * 1000, 3)
+
+
+async def _probes(server, port, zone, expected, blocked):
+    """Use one unpredictable token for the four names on both transports."""
+    token = secrets.token_hex(6)
+    checks = [(f"proof-{token}.ok.{zone}", False), (f"{token}.absent.{zone}", True),
+              (f"{token}.signal.{zone}", blocked), (f"{token}.neighbor.{zone}", False)]
+    rows = await asyncio.gather(*(query(server, port, name, tcp, negative, expected)
+                                  for tcp in (False, True) for name, negative in checks))
+    codes = [row[0] for row in rows]
+    return (sum(c != "ok" for c in codes[:4]), sum(c != "ok" for c in codes[4:]),
+            codes.count("wrong"), codes.count("servfail"), codes.count("timeout"),
+            codes.count("transport_error"), max(ms for _, ms in rows))
+
+
+async def _all(targets):
+    """At most four explicitly authorized targets, eight controlled queries each."""
+    selected = {}
+    seen = set()
+    for entry in targets:
+        name = _name(entry["name"])
+        ip, zone = target(entry["server"]), _zone(entry)
+        if name in selected or (ip, zone) in seen or type(entry["blocked"]) is not bool:
+            raise ValueError
+        selected[name] = (ip, 53, zone, str(ipaddress.IPv4Address(entry["answer"])), entry["blocked"])
+        seen.add((ip, zone))
+    rows = await asyncio.gather(*(_probes(*args) for args in selected.values()))
+    return dict(zip(selected, rows))
+
+
+def collect(cfg):
+    """Never infer DNS targets from the network and never launch a benchmark."""
+    targets = cfg["targets"]
+    if not isinstance(targets, list) or not 1 <= len(targets) <= 4:
+        raise ValueError
+    return {"targets": asyncio.run(_all(targets)), "coverage": {"-": [len(targets)]}}
+
+def _snapshot():
+    """Only nonsecret configuration comes from the Bakery."""
+    cfg = _load(CONFIG)
+    if type(cfg) is not dict or set(cfg) != {"targets"}:
+        raise ValueError
+
+    return collect(cfg)
+
+
+def main():
+    """Write a bounded, versioned agent section on every invocation, even on failure."""
+    signal.signal(signal.SIGALRM, _deadline)
+    signal.alarm(4)
+    try:
+        data = _attempt(_snapshot)
+        raw = json.dumps([1, int(time.time()), data], allow_nan=False, separators=(",", ":"))
+        if len(raw) > 524288:
+            raw = "null"
+    except (_Expired, OSError, ValueError, RecursionError):
+        raw = "null"
+    finally:
+        signal.alarm(0)
+    print("<<<dns_content_probe:sep(0)>>>")
+    print(raw)
+
+
+if __name__ == "__main__":
+    main()

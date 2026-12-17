@@ -395,6 +395,21 @@ jobs:
           docker exec --user cmk checkmk-repository-ci bash -lc \
             "CERTIFICATE_HYGIENE_DISCOVERY_CI=1 python3 /work/certificate_hygiene/tests/site_runtime.py"
 
+      - name: Exercise DNS collectors, discovery, Setup and Bakery with native APIs
+        if: needs.select.outputs.mode != 'none'
+        env:
+          VALIDATION_MODE: ${{ needs.select.outputs.mode }}
+          SELECTED_PACKAGES: ${{ needs.select.outputs.packages }}
+        run: |
+          set -euo pipefail
+          for pkg in dnsdist_backends powerdns_recursor zeek_monitor zeek_dns dns_policy_status dns_content_probe; do
+            if [[ "$VALIDATION_MODE" != full ]] && ! jq -e --arg pkg "$pkg" 'index($pkg) != null' <<< "$SELECTED_PACKAGES" >/dev/null; then
+              continue
+            fi
+            docker exec --user cmk checkmk-repository-ci bash -lc \
+              "python3 /work/$pkg/tests/test_$pkg.py --installed"
+          done
+
       - name: Show Checkmk logs on failure
         if: failure() && needs.select.outputs.mode != 'none'
         run: docker logs checkmk-repository-ci || true

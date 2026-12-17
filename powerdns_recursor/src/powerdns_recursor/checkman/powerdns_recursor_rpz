@@ -1,0 +1,15 @@
+title: Loaded response policy zone and transfer statistics
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_powerdns_recursor} through the Linux Agent Bakery rule or manually.
+ All loaded zones and each explicitly required zone are discovered by name. A missing zone is CRIT. The SOA serial, record count and cumulative failed transfers describe the local copy. Enforcement is measured separately.
+ Maximum sample age in seconds defaults to 180.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+item:
+ Stable observation identifier supplied by the collector.
+inventory:
+ One service per reported identifier. Keep previously known services until removal is reviewed.
