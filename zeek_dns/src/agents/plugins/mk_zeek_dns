@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Read-only Checkmk Linux agent plug-in for Zeek DNS sensor health.
+
+Trust only a protected local configuration. Emit bounded numeric observations,
+never names, paths, response bodies, credentials or exception details. The
+agent runs once per poll. A failed input must preserve its service in discovery.
+"""
+import json
+import re
+import os
+import signal
+import stat
+import time
+import ipaddress
+
+CONFIG = "/etc/check_mk/zeek_dns.json"
+
+
+def _unique(pairs):
+    """Reject duplicate keys rather than silently accepting a different configuration."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def _load(path, private=False, raw=False):
+    """Open once without following final symlinks. Never block on a FIFO."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (0o077 if private else 0o022)
+                or info.st_uid not in (0, os.geteuid())):
+            raise ValueError
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError
+    return data if raw else json.loads(data, object_pairs_hook=_unique)
+
+
+def _count(v, maximum=2**64 - 1):
+    """Accept integer counters without lossy float coercion."""
+    if type(v) is not int or not 0 <= v <= maximum:
+        raise ValueError
+    return v
+
+
+class _Expired(Exception):
+    """End the entire sample, including any independently collected tables."""
+
+
+def _deadline(*_):
+    """Bound even a connection that remains active by trickling bytes."""
+    raise _Expired
+
+
+def _name(value):
+    """Bound inventory identifiers before exposing them as Checkmk items."""
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_\[\]:][a-zA-Z0-9_.:\[\]-]{0,159}", value):
+        raise ValueError
+    return value
+
+
+def _attempt(function, *args):
+    """Isolate a failed observation without inventing a healthy fallback."""
+    try:
+        return function(*args)
+    except (OSError, ValueError, TypeError, LookupError, AttributeError,
+            OverflowError, RecursionError):
+        return None
+
+
+def _zone(cfg):
+    """Accept operator-controlled DNS suffixes with at least two valid host labels."""
+    zone = cfg["zone"].lower().removesuffix(".")
+    if (len(zone) > 160 or "." not in zone or
+            not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s)
+                    for s in zone.split("."))):
+        raise ValueError
+    return zone
+
+
+def _tail(path, limit):
+    """Read a fixed snapshot of a regular log, ignoring a partial first record."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError
+        start = max(0, info.st_size - limit)
+        if start:
+            stream.seek(start - 1)
+            if stream.read(1) != b"\n":
+                stream.readline(limit)
+        end = info.st_size
+        while stream.tell() < end:
+            line = stream.readline(min(65537, end - stream.tell()))
+            if len(line) > 65536 or not line.endswith(b"\n"):
+                raise ValueError
+            if line.strip():
+                yield line
+
+
+def _timestamp(value):
+    """Reject future observations. Preserve the source timestamp for rechecks."""
+    if type(value) not in (int, float) or not 0 < value <= time.time() + 5:
+        raise ValueError
+    return int(value)
+
+
+def collect_zeek_dns_packets(cfg):
+    """Use the last standalone interval, not a difference of interval counters."""
+    last = None
+    for raw in _tail(cfg["stats"], 256_000):
+        last = raw
+    item = json.loads(last, object_pairs_hook=_unique)
+    return _timestamp(item["ts"]), _count(item["pkts_proc"]), _count(item["pkts_dropped"])
+
+
+def _proofs(cfg):
+    """Index all configured paths and scan the log tail exactly once per poll."""
+    paths = cfg["paths"]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 64:
+        raise ValueError
+    latest, lookup = {}, {}
+    for p in paths:
+        name = _name(p["name"])
+        client, server, answer = (str(ipaddress.IPv4Address(p[k])) for k in ("client", "server", "answer"))
+        key = (client, server, _zone(p), answer)
+        if client == server or name in latest or key in lookup:
+            raise ValueError
+        latest[name], lookup[key] = [0], name
+    for raw in _tail(cfg["dns"], 16_000_000):
+        if b"proof-" not in raw.lower():
+            continue
+        row = json.loads(raw, object_pairs_hook=_unique)
+        match = re.fullmatch(r"proof-[0-9a-f]{12}\.ok\.(.+)", row.get("query", "").lower().rstrip("."))
+        answers = row.get("answers")
+        if (match and row.get("id.resp_p") == 53 and row.get("proto") in ("udp", "tcp")
+                and row.get("qtype_name") == "A" and row.get("rcode_name") == "NOERROR"
+                and isinstance(answers, list) and len(answers) == 1):
+            item = lookup.get((row.get("id.orig_h"), row.get("id.resp_h"), match[1], answers[0]))
+            if item is not None:
+                latest[item][0] = max(latest[item][0], _timestamp(row["ts"]))
+    return latest
+
+
+def collect(cfg):
+    """A missing Zeek stats field must not suppress valid proof observations."""
+    return {"stats": {"-": _attempt(collect_zeek_dns_packets, cfg)}, "paths": _attempt(_proofs, cfg)}
+
+def _snapshot():
+    """Only nonsecret configuration comes from the Bakery."""
+    cfg = _load(CONFIG)
+    if type(cfg) is not dict or set(cfg) != {"dns", "stats", "paths"}:
+        raise ValueError
+
+    return collect(cfg)
+
+
+def main():
+    """Write a bounded, versioned agent section on every invocation, even on failure."""
+    signal.signal(signal.SIGALRM, _deadline)
+    signal.alarm(6)
+    try:
+        data = _attempt(_snapshot)
+        raw = json.dumps([1, int(time.time()), data], allow_nan=False, separators=(",", ":"))
+        if len(raw) > 524288:
+            raw = "null"
+    except (_Expired, OSError, ValueError, RecursionError):
+        raw = "null"
+    finally:
+        signal.alarm(0)
+    print("<<<zeek_dns:sep(0)>>>")
+    print(raw)
+
+
+if __name__ == "__main__":
+    main()

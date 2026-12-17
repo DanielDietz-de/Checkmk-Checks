@@ -1,0 +1,15 @@
+title: State and query rate of one discovered dnsdist backend
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_dnsdist_backends} through the Linux Agent Bakery rule or manually.
+ Discover each backend by unique name, falling back to its address. A down or missing backend is CRIT. The service reports backend queries per second.
+ Maximum sample age in seconds defaults to 180.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+item:
+ Stable observation identifier supplied by the collector.
+inventory:
+ One service per reported identifier. Keep previously known services until removal is reviewed.

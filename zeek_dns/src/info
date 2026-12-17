@@ -1,0 +1,16 @@
+{'author': 'Daniel Dietz',
+ 'name': 'zeek_dns',
+ 'title': 'Zeek DNS sensor health',
+ 'description': 'Monitor standalone Zeek packet drops and verify a positive DNS canary on the intended client to '
+                'resolver path.',
+ 'download_url': 'https://github.com/DanielDietz-de/Checkmk-Checks/tree/master/zeek_dns',
+ 'version': '1.0.0',
+ 'version.min_required': '2.4.0p34',
+ 'version.packaged': '2.5.0p9',
+ 'version.usable_until': '2.5.99',
+ 'files': {'agents': ['config/zeek_dns.json', 'plugins/mk_zeek_dns'],
+           'cmk_addons_plugins': ['zeek_dns/agent_based/zeek_dns.py',
+                                  'zeek_dns/checkman/zeek_dns_packets',
+                                  'zeek_dns/checkman/zeek_dns_proof',
+                                  'zeek_dns/rulesets/zeek_dns.py'],
+           'lib': ['python3/cmk/base/cee/plugins/bakery/zeek_dns.py']}}

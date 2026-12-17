@@ -1,0 +1,13 @@
+title: Recursor questions, SERVFAIL answers and cache counters
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_powerdns_recursor} through the Linux Agent Bakery rule or manually.
+ Valid counters are OK. Counters are cumulative since restart. The four per-second rates require two valid samples. A restart resets the baseline. This service does not classify an isolated SERVFAIL as an outage.
+ Maximum sample age in seconds defaults to 180.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+inventory:
+ One service when the matching agent section is present.

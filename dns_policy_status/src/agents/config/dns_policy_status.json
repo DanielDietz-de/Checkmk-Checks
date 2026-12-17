@@ -1,0 +1,5 @@
+{
+  "report": "/run/dns-policy/health.json",
+  "minimum_nodes": 1,
+  "required_nodes": []
+}

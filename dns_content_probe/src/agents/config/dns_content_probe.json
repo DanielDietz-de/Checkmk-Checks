@@ -1,0 +1,11 @@
+{
+  "targets": [
+    {
+      "name": "primary",
+      "server": "192.168.56.11",
+      "zone": "canary.example.test",
+      "answer": "192.0.2.10",
+      "blocked": false
+    }
+  ]
+}

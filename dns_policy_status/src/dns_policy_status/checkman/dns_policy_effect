@@ -1,0 +1,13 @@
+title: Verified DNS policy application and removal delay
+agents: linux
+catalog: app
+license: MIT
+distribution: DanielDietz-de
+description:
+ Deploy {mk_dns_policy_status} through the Linux Agent Bakery rule or manually.
+ Incomplete node coverage, negative control failures or a delay above 30 seconds are CRIT. A delay above 15 seconds is WARN. Requires a recent independent application and withdrawal cycle.
+ Maximum sample age in seconds defaults to 180. Maximum report age in seconds defaults to 120. Maximum proof age in seconds defaults to 1800. Warning delay in seconds defaults to 15. Critical delay in seconds defaults to 30.
+ The host rule controls limits. Missing, stale or invalid measurements
+ are UNKNOWN. The agent has no permission to update DNS policies.
+inventory:
+ One service when the matching agent section is present.
