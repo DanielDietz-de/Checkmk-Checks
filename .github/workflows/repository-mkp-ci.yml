@@ -1,5 +1,10 @@
 name: Repository MKP validation
 
+run-name: >-
+  ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+  format('PR {0} ready {1} {2}', github.event.number, github.event.pull_request.base.sha, github.sha)
+  || format('{0} {1}', github.event_name, github.sha) }}
+
 on:
   pull_request:
   push:
@@ -206,6 +211,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
+      digest: ${{ steps.metadata.outputs.digest }}
       artifact-name: ${{ steps.metadata.outputs.artifact-name }}
       package-count: ${{ steps.metadata.outputs.package-count }}
 
@@ -282,6 +288,7 @@ jobs:
               raise SystemExit("Targeted package count does not match selector output")
           names = set()
           directories = set()
+          digest = hashlib.sha256((dist / "packages.json").read_bytes())
           for package in packages:
               if package["name"] in names:
                   raise SystemExit(f"Duplicate package name: {package['name']}")
@@ -293,10 +300,12 @@ jobs:
               checksum_path = package_path.with_name(package_path.name + ".sha256")
               expected = checksum_path.read_text(encoding="utf-8").split()[0]
               actual = hashlib.sha256(package_path.read_bytes()).hexdigest()
+              digest.update(bytes.fromhex(actual))
               if expected != actual:
                   raise SystemExit(f"Checksum mismatch: {package_path}")
           artifact = f"repository-mkps-{os.environ['GITHUB_RUN_NUMBER']}"
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+              handle.write(f"digest={digest.hexdigest()}\n")
               handle.write(f"artifact-name={artifact}\n")
               handle.write(f"package-count={len(packages)}\n")
           print(f"Verified {len(packages)} package archives")
@@ -317,6 +326,10 @@ jobs:
     needs:
       - select
       - build
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -339,15 +352,39 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checked inputs ${{ needs.build.outputs.digest }}
+        if: github.event_name == 'pull_request' && needs.select.outputs.mode == 'full'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -IB .github/ci/test_merge_proof.py
+
+      - name: Verify completed PR validation
+        id: merge_proof
+        if: github.event_name == 'push' && github.run_attempt == 1 && needs.select.outputs.mode == 'full'
+        shell: bash
+        env:
+          MERGE_READ_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: 'master'
+          CI_FILE: 'repository-mkp-ci.yml'
+          CI_JOB_NAME: 'Validate all MKPs on Checkmk ${{ matrix.label }}'
+          CI_INPUTS: '${{ needs.build.outputs.digest }}'
+          CI_REQUIRED_STEPS: '["Install and validate selected package set", "Exercise DNS baseline monitoring with native Checkmk APIs", "Exercise certificate file hygiene with native Checkmk APIs", "Exercise DNS collectors, discovery, Setup and Bakery with native APIs"]'
+        run: |
+          if ! timeout 45s python3 -IB .github/ci/merge_proof.py; then
+            echo "Proof unavailable. Running full validation."
+          fi
+
       - name: Download selected MKPs
-        if: needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ${{ needs.build.outputs.artifact-name }}
           path: ${{ env.DIST_DIR }}
 
       - name: Start Checkmk validation container
-        if: needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none')
         env:
           CHECKMK_IMAGE: ${{ matrix.image }}
         run: |
@@ -374,7 +411,7 @@ jobs:
           exit 1
 
       - name: Install and validate selected package set
-        if: needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none')
         env:
           CHECKMK_VERSION: ${{ matrix.label }}
         run: |
@@ -384,19 +421,19 @@ jobs:
               --checkmk-version ${CHECKMK_VERSION}"
 
       - name: Exercise DNS baseline monitoring with native Checkmk APIs
-        if: needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'dns_zone_monitor'))
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'dns_zone_monitor')))
         run: |
           docker exec --user cmk checkmk-repository-ci bash -lc \
             "python3 /work/dns_zone_monitor/tests/site_runtime.py"
 
       - name: Exercise certificate file hygiene with native Checkmk APIs
-        if: needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'certificate_hygiene'))
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none' && (needs.select.outputs.mode == 'full' || contains(fromJSON(needs.select.outputs.packages), 'certificate_hygiene')))
         run: |
           docker exec --user cmk checkmk-repository-ci bash -lc \
             "CERTIFICATE_HYGIENE_DISCOVERY_CI=1 python3 /work/certificate_hygiene/tests/site_runtime.py"
 
       - name: Exercise DNS collectors, discovery, Setup and Bakery with native APIs
-        if: needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (needs.select.outputs.mode != 'none')
         env:
           VALIDATION_MODE: ${{ needs.select.outputs.mode }}
           SELECTED_PACKAGES: ${{ needs.select.outputs.packages }}
@@ -411,11 +448,11 @@ jobs:
           done
 
       - name: Show Checkmk logs on failure
-        if: failure() && needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (failure() && needs.select.outputs.mode != 'none')
         run: docker logs checkmk-repository-ci || true
 
       - name: Remove validation container
-        if: always() && needs.select.outputs.mode != 'none'
+        if: steps.merge_proof.outputs.verified != 'true' && (always() && needs.select.outputs.mode != 'none')
         run: docker rm --force checkmk-repository-ci || true
 
   publication-dry-run:
