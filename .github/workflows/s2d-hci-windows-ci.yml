@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# Only successive initial validations of the same locally owned PR may supersede.
+# Manual, external-fork and retry evidence remains independent.
+concurrency:
+  group: ci-lifecycle-842d762c419583e7-${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository && github.run_attempt == 1 }}
+
 jobs:
   windows-powershell-51:
     runs-on: windows-2025
