@@ -51,6 +51,14 @@ Documentation-only changes skip package tests, MKP construction, and Checkmk con
 
 The repository guard still validates immutable dependencies, generated facts, metadata mirrors, code-derived documentation, Python syntax, audit policy, selector tests, and global package invariants.
 
+## Full runtime evidence on master
+
+Only full native matrix tests are eligible. Each image remains digest-pinned.
+The fresh complete package index and every verified archive checksum must match.
+Targeted or documentation-only PRs cannot supply the full proof. The security
+guard, package tests, master build and publication process are unchanged.
+See [validation rules](../.github/ci/README.md).
+
 ## Selector trust model
 
 Active packages are discovered only from canonical top-level `*/src/info` manifests. User-controlled paths are treated as POSIX repository paths and rejected if they are absolute, contain `..`, contain CR or LF, do not map to a known package, or fall outside an explicitly understood path class.
